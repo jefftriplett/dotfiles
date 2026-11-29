@@ -32,6 +32,7 @@ The Reference section holds the full option lists for each tool.
 - [Moshi](moshi.md): Remote approval daemon for AI agent hooks
 - [Starship][starship]: Minimal, blazing-fast, and customizable prompt for any shell
 - [ssh-clipboard](ssh-clipboard.md): One clipboard across the Macs, over ssh
+- [voxl](voxl.md): Low-latency desktop streaming to a browser, with agent endpoints
 
 ### GUI
 

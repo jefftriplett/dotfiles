@@ -42,6 +42,7 @@ nav = [
     { "Stream Deck" = "stream-deck.md" },
     { "tmux" = "tmux.md" },
     { "UPS and Mac Studio Reboots" = "ups.md" },
+    { "voxl" = "voxl.md" },
   ] },
 ]
 
