@@ -6,8 +6,15 @@ that decodes with WebCodecs. The viewer needs only a browser. It also carries
 input, clipboard, audio, microphone, and file transfer. On a Mac it streams the
 Mac's own screen through ScreenCaptureKit.
 
-It is not installed on any Mac yet. There is no Homebrew formula, so it builds
-from source with cargo. The crate is `voxl-server` and the binary is `voxl`.
+The Mac Studio has version 0.4.0. It is not on the Mini or the Air. There is no
+Homebrew formula, so it builds from source with cargo. The crate is
+`voxl-server` and the binary is `voxl`.
+
+!!! note
+
+    With mise's Rust, `cargo install` puts `voxl` in that Rust version's own
+    `bin/` folder, such as `~/.local/share/mise/installs/rust/1.94.0/bin/`.
+    After mise installs a newer Rust, run `cargo install voxl-server` again.
 
 ## Install
 
