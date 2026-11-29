@@ -72,7 +72,7 @@ justfile := justfile_directory() + "/.justfiles/macos.justfile"
 
 screenshots_dir := env_var("HOME") + "/Screenshots"
 
-# save new screenshots to ~/Screenshots instead of the iCloud-synced Desktop
+# save new screenshots to ~/Screenshots, the Syncthing folder shared by every Mac
 screenshots-setup:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -80,6 +80,17 @@ screenshots-setup:
     defaults write com.apple.screencapture location -string "{{ screenshots_dir }}"
     killall SystemUIServer
     echo "screenshots now save to $(defaults read com.apple.screencapture location)"
+    # Finder litter stays local; (?d) lets a remote delete remove the folder anyway
+    if [[ ! -f "{{ screenshots_dir }}/.stignore" ]]; then
+        printf '%s\n' "// local to this Mac" "(?d).DS_Store" > "{{ screenshots_dir }}/.stignore"
+        echo "wrote {{ screenshots_dir }}/.stignore"
+    fi
+    config="${HOME}/Library/Application Support/Syncthing/config.xml"
+    if grep -q "path=\"{{ screenshots_dir }}\"" "${config}" 2>/dev/null; then
+        echo "Syncthing shares {{ screenshots_dir }}"
+    else
+        echo "Syncthing does not share {{ screenshots_dir }} yet: accept the Screenshots folder (ywkxz-afz5t) from another Mac in the Syncthing GUI"
+    fi
 
 # move screenshots that landed on the Desktop into ~/Screenshots (never overwrites)
 screenshots-sweep:
@@ -88,10 +99,21 @@ screenshots-sweep:
     mkdir -p "{{ screenshots_dir }}"
     shopt -s nullglob nocaseglob
     moved=0
+    removed=0
+    kept=0
     for f in "${HOME}"/Desktop/Screenshot*.png "${HOME}"/Desktop/Screen\ Shot*.png "${HOME}"/Desktop/CleanShot*.png "${HOME}"/Desktop/Screen\ Recording*.mov; do
-        mv -n "${f}" "{{ screenshots_dir }}/" && moved=$((moved + 1))
+        dest="{{ screenshots_dir }}/$(basename "${f}")"
+        if [[ ! -e "${dest}" ]]; then
+            mv "${f}" "${dest}" && moved=$((moved + 1))
+        elif cmp -s "${f}" "${dest}"; then
+            # a copy, such as a dragged thumbnail; ~/Screenshots already has it
+            rm "${f}" && removed=$((removed + 1))
+        else
+            echo "kept ${f}: a different file with that name is in {{ screenshots_dir }}"
+            kept=$((kept + 1))
+        fi
     done
-    echo "moved ${moved} file(s) to {{ screenshots_dir }}"
+    echo "moved ${moved}, removed ${removed} duplicate(s), kept ${kept} in {{ screenshots_dir }}"
 
 # ----------------------------------------------------------------
 # Menu bar

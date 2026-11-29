@@ -204,10 +204,17 @@ of file types.
 ## 14. Screenshots
 
 `just macos::screenshots-setup` points macOS at `~/Screenshots` for new
-screenshots. The Desktop is one iCloud folder shared by every Mac, so a
-screenshot saved there shows up on all of them; `~/Screenshots` is local to
-each machine. `just macos::screenshots-sweep` moves any screenshots that
-still landed on the Desktop into `~/Screenshots` without overwriting.
+screenshots. Syncthing shares `~/Screenshots` between the three Macs (folder
+ID `ywkxz-afz5t`), so a screenshot from one Mac shows up on the others. The
+recipe also writes a local `.stignore` that keeps `.DS_Store` out of the sync,
+and it tells you if Syncthing does not share the folder yet. On a new Mac,
+accept the Screenshots folder from another Mac in the Syncthing GUI.
+
+Do not save screenshots to the Desktop. The Desktop is an iCloud folder, so a
+second sync path makes a second copy. `just macos::screenshots-sweep` moves
+screenshots from the Desktop into `~/Screenshots`. If `~/Screenshots` already
+has an identical file, the recipe removes the Desktop copy. If the file with
+that name is different, the recipe keeps both and tells you.
 For other `defaults write` keys worth setting, see
 [macos-defaults.com](https://macos-defaults.com).
 

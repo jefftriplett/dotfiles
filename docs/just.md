@@ -87,7 +87,7 @@ Available recipes:
     macos:
         duti-setup                 # set default applications for file types using duti
         menubar-reset *APPS        # restart the processes that draw the menu bar; pass "codexbar" to also relaunch CodexBar
-        screenshots-setup          # save new screenshots to ~/Screenshots instead of the iCloud-synced Desktop
+        screenshots-setup          # save new screenshots to ~/Screenshots, the Syncthing folder shared by every Mac
         screenshots-sweep          # move screenshots that landed on the Desktop into ~/Screenshots (never overwrites)
         sublime-diff               # show how the local Sublime Text settings differ from the dotfiles
         sublime-link               # link the Sublime Text settings into Packages/User; a Preferences.<Host> overlay is merged in

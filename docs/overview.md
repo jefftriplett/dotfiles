@@ -17,7 +17,7 @@ The short keys and ssh names live in the `[machines]` table of the
 [project registry](machines.md). Every script that reaches another Mac reads
 that table, so a machine is added once and known everywhere.
 
-`~/Projects` and `~/Work` are Syncthing folders. The same directories exist on
+`~/Projects`, `~/Work`, and `~/Screenshots` are Syncthing folders. The same directories exist on
 all three Macs, which is why a directory's presence proves nothing about where
 you work on it. The registry records that instead.
 
@@ -35,7 +35,7 @@ flowchart TD
     herdr["Herdr desktop + hc<br/>agent terminals on herdr-core"]
     registry["projects.toml<br/>projects / workon / mkproject"]
     hs["Hammerspoon<br/>windows + hotkeys"]
-    sync["Syncthing<br/>~/Projects, ~/Work"]
+    sync["Syncthing<br/>~/Projects, ~/Work, ~/Screenshots"]
 
     repo --> homesick --> shell
     homesick --> hs
