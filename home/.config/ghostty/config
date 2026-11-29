@@ -6,7 +6,7 @@ copy-on-select = clipboard
 cursor-style-blink = false
 font-family = Hack Nerd Font Mono
 font-feature=-liga
-font-size = 20
+font-size = 24
 # font-thicken = true
 # Always consume cmd+c as copy so it never leaks a bare "c" into the pane when
 # there's no selection (Ghostty's default binding is performable and passes the
