@@ -32,14 +32,14 @@ flowchart TD
     mise["mise<br/>go, node, ruby, rust, bun, deno"]
     uv["uv<br/>python + CLI tools"]
     shell["bash<br/>.bash_profile, direnv, Starship"]
-    herdr["herdr<br/>agent workspaces + sessions"]
+    herdr["Herdr desktop + hc<br/>agent terminals on herdr-core"]
     registry["projects.toml<br/>projects / workon / mkproject"]
     hs["Hammerspoon<br/>windows + hotkeys"]
     sync["Syncthing<br/>~/Projects, ~/Work"]
 
     repo --> homesick --> shell
     homesick --> hs
-    just --> brew --> herdr
+    just --> brew
     just --> mise
     just --> uv
     shell --> registry
@@ -55,7 +55,7 @@ flowchart TD
 | Python interpreters and CLI tools | [uv](https://docs.astral.sh/uv/) | `home/.justfiles/python.justfile`; `uv python install --default` owns `python` on the PATH |
 | Per-directory environment | [direnv](https://direnv.net/) | `home/.config/direnv/direnvrc` defines `layout uv` and `use tmux` |
 | Prompt | [Starship](https://starship.rs/) | `home/.config/starship.toml` |
-| Terminal sessions and workspaces | [herdr](herdr.md) | `~/.config/herdr/config.toml` per Mac, not in the repo; other Macs saved with `herdr machine add` |
+| Terminal sessions and workspaces | [herdr](herdr.md) | Herdr desktop and Herdr mobile on herdr-core; `hc` CLI; app mods in `home/.config/herdr-app/`; other Macs saved with `hc machine add` |
 | Clipboard across the Macs | [ssh-clipboard](ssh-clipboard.md) | `home/.justfiles/ssh-clipboard.justfile`; peers in `~/.config/ssh-clipboard/config.json` per Mac |
 | Where projects live | the project registry | `~/Projects/projects.toml`, edited by the Rust `projects`; opened by `workon` and `mkproject` in `home/.bashrc.d/61-workon.bash` |
 | Compiled tools | [Rust / cargo](rust-rewrites.md) | the `rust/` Cargo workspace: `projects` and `homesick-new`; `just rust-install` builds them into `~/.local/bin` |
@@ -64,6 +64,7 @@ flowchart TD
 | Editor settings | Sublime Text | `home/.config/sublime-text/`, linked by `just macos::sublime-link` |
 | Agent approvals | [Moshi](moshi.md) | `moshi-hook` daemon via `brew services`; `moshi-hook install` writes agent hook configs, `moshi-hook doctor` checks the host |
 | Desktop automation for agents | [agent-desktop](agent-desktop.md) | Homebrew formula; permissions per launching app per Mac; MCP entry in `~/.claude.json`; sandboxes in `~/.agent-desktop/` |
+| Desktop streaming to a browser | [voxl](voxl.md) | built from source with `cargo install voxl-server`; not installed yet; permissions per launching app per Mac |
 | Hardware buttons | [Elgato Stream Deck](stream-deck.md) | `~/Library/Application Support/com.elgato.StreamDeck/ProfilesV3/` |
 | Lint | prek | `.pre-commit-config.yaml`, run by `just lint` and by CI |
 | This manual | Zensical | `zensical.toml` and `docs/`, published by the Docs workflow |
