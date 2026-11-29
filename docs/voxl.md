@@ -6,15 +6,21 @@ that decodes with WebCodecs. The viewer needs only a browser. It also carries
 input, clipboard, audio, microphone, and file transfer. On a Mac it streams the
 Mac's own screen through ScreenCaptureKit.
 
-The Mac Studio has version 0.4.0. It is not on the Mini or the Air. There is no
-Homebrew formula, so it builds from source with cargo. The crate is
-`voxl-server` and the binary is `voxl`.
+All three Macs have version 0.4.0. There is no Homebrew formula, so it builds
+from source with cargo. The crate is `voxl-server` and the binary is `voxl`.
+
+| Mac | Rust | Where `voxl` is |
+| --- | ---- | --------------- |
+| mac-mini-pro-2023 | mise | `~/.local/share/mise/installs/rust/1.92.0/bin/` |
+| mac-studio-2023 | mise | `~/.local/share/mise/installs/rust/1.94.0/bin/` |
+| mba-2025 | Homebrew | `~/.cargo/bin/` |
 
 !!! note
 
     With mise's Rust, `cargo install` puts `voxl` in that Rust version's own
-    `bin/` folder, such as `~/.local/share/mise/installs/rust/1.94.0/bin/`.
-    After mise installs a newer Rust, run `cargo install voxl-server` again.
+    `bin/` folder. After mise installs a newer Rust, run
+    `cargo install voxl-server` again. That folder is on the PATH only in a
+    login shell, so over ssh use `bash -lc 'voxl ...'`.
 
 ## Install
 
@@ -33,31 +39,90 @@ the same either way.
 
 ## Permissions
 
-macOS asks for **Screen Recording** and **Accessibility**, for voxl or for the
-app that starts it. Grant both in **System Settings → Privacy & Security**, the
-same way as for [agent-desktop](agent-desktop.md). Each Mac needs its own
-grants.
+voxl needs **Screen Recording** to stream and **Accessibility** to take input.
+Without Screen Recording it exits with `video init failed`. Without
+Accessibility it streams but ignores the viewer's mouse and keys.
 
-## Run
+macOS checks the app that starts voxl, not voxl itself, so the grant depends
+on how voxl is started:
+
+| Started from | App to grant |
+| ------------ | ------------ |
+| a Herdr window | Herdr (`/Applications/Herdr.app`) |
+| `hc run`, including `--on` from another Mac | Herdr Core (`~/.local/share/herdr-core/active/Herdr Core.app`) |
+| Terminal or Ghostty | that terminal app |
+
+Grant both in **System Settings → Privacy & Security**, the same way as for
+[agent-desktop](agent-desktop.md). Each Mac needs its own grants, and a person
+has to be at the Mac to add them.
+
+| Mac | Granted |
+| --- | ------- |
+| mac-mini-pro-2023 | Herdr: Screen Recording and Accessibility |
+| mac-studio-2023 | not yet |
+| mba-2025 | not yet |
+
+## Serve a Mac's screen
+
+Serve on the Mac's Tailscale address, so only the tailnet can reach it. On a
+Mac voxl listens on `127.0.0.1` by default, and `0.0.0.0` would expose the whole
+screen and `$HOME` to the local network.
+
+Set the password with `VOXL_PASSWORD`, so the same one works for the browser
+and for scripts:
 
 ```shell
-voxl --port=6901
-# prints: open http://localhost:6901/?token=... to sign in
-```
-
-Open the link it prints. Add `?stats` to the URL for an FPS overlay.
-`voxl --help` lists every flag with its default.
-
-On a Mac, voxl listens on `127.0.0.1` unless `--addr` says otherwise, because
-the stream is the whole screen. To watch from another Mac, bind it to that
-Mac's Tailscale address instead of `0.0.0.0`:
-
-```shell
+export VOXL_PASSWORD="$(openssl rand -hex 16)"
 voxl --addr="$(tailscale ip -4)" --port=6901
 ```
 
-voxl answers only for IP addresses and `localhost`. To reach it by a host name,
-such as `mac-studio-2023.tail7129b.ts.net`, name it with `--allowed-hosts`.
+To start it on another Mac and keep it running after you leave, use `hc`. It
+then needs the Herdr Core grant on that Mac.
+
+```shell
+hc run --on mac-studio-2023 --name voxl --bg --no-parent --outlive-parent -- \
+  bash -lc 'exec voxl --addr=100.112.23.33 --port=6901'
+hc read mac-studio-2023/<t>     # the sign-in link and any errors
+hc kill mac-studio-2023/<t>     # stop it
+```
+
+Without `VOXL_PASSWORD`, voxl makes up a password at each start and prints a
+sign-in link with it. Read the link with `hc read`.
+
+Add `--read-only` to let someone watch without taking control.
+
+The Studio has no `tailscale` command (it uses the Tailscale app), so pass its
+address from this table instead of `$(tailscale ip -4)`:
+
+| Mac | Address | voxl URL |
+| --- | ------- | -------- |
+| mac-mini-pro-2023 | `100.99.130.28` | `http://100.99.130.28:6901/` |
+| mac-studio-2023 | `100.112.23.33` | `http://100.112.23.33:6901/` |
+| mba-2025 | `100.81.174.37` | `http://100.81.174.37:6901/` |
+
+## Connect
+
+Open the sign-in link that voxl prints, `http://<address>:6901/?token=<password>`,
+in a browser on any Mac on the tailnet. Or open `http://<address>:6901/` and
+sign in with any user name and the password. Add `?stats` for an FPS overlay.
+
+voxl answers only for IP addresses and `localhost`. A host name such as
+`http://mac-studio-2023:6901/` gets a 403 until voxl is started with that
+name:
+
+```shell
+voxl --addr=100.112.23.33 --port=6901 \
+  --allowed-hosts=mac-studio-2023,mac-studio-2023.tail7129b.ts.net
+```
+
+Check a running voxl from another Mac:
+
+```shell
+curl -s -o /dev/null -w '%{http_code}\n' http://100.99.130.28:6901/healthz   # 200, no password needed
+curl -u ":$VOXL_PASSWORD" -o shot.png http://100.99.130.28:6901/screenshot
+```
+
+A request without the password gets a 401.
 
 ## Login
 
@@ -118,3 +183,11 @@ cargo install voxl-server
 ```
 
 `cargo install` replaces the binary when a newer version is published.
+
+Repeat on each Mac, or run remotely from another Mac:
+
+```shell
+ssh mac-studio-2023 "bash -lc 'cargo install voxl-server'"
+ssh mac-mini-pro-2023 "bash -lc 'cargo install voxl-server'"
+ssh mba-2025 "bash -lc 'cargo install voxl-server'"
+```
