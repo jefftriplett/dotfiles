@@ -59,9 +59,11 @@ resolve.
 
 ## Work in herdr on another Mac
 
-1. Run `herdr machine status` to check the saved Macs.
-2. Run `herdr --remote mac-studio-2023 --session default` to attach to the studio session.
-3. Run `herdr --machine studio <command>` to send one API command without an attach.
+1. Run `hc machine ls` to check the saved Macs.
+2. Run `hc exec --on mac-studio-2023 <cmd>` to run one command on the studio.
+3. Run `hc run --on mac-studio-2023 <cmd>` to start a terminal there.
+
+Use `hc`, not the old `herdr` CLI. See [hc vs. herdr](herdr.md#hc-vs-herdr).
 
 See [herdr](herdr.md#machine-to-machine).
 
