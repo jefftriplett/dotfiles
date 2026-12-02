@@ -60,7 +60,7 @@ has to be at the Mac to add them.
 | --- | ------- |
 | mac-mini-pro-2023 | Herdr: Screen Recording and Accessibility |
 | mac-studio-2023 | not yet |
-| mba-2025 | not yet |
+| mba-2025 | Herdr Core: Screen Recording (Accessibility not tested) |
 
 ## Serve a Mac's screen
 
