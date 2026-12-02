@@ -13,7 +13,7 @@ from source with cargo. The crate is `voxl-server` and the binary is `voxl`.
 | --- | ---- | --------------- |
 | mac-mini-pro-2023 | mise | `~/.local/share/mise/installs/rust/1.92.0/bin/` |
 | mac-studio-2023 | mise | `~/.local/share/mise/installs/rust/1.94.0/bin/` |
-| mba-2025 | Homebrew | `~/.cargo/bin/` |
+| mba-2025 | rustup (Homebrew `rust` is also installed) | `~/.cargo/bin/` |
 
 !!! note
 
