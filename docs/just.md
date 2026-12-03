@@ -85,6 +85,13 @@ Available recipes:
             upgrade   # upgrade openclaw to the latest version
             version   # display openclaw version
 
+        pax:
+            help      # display Pax CLI help
+            install   # install the Pax CLI
+            uninstall # uninstall the Pax CLI
+            upgrade   # upgrade the Pax CLI
+            version   # display the Pax CLI version
+
         pi-coding-agent:
             help              # display pi CLI help
             install           # install pi-coding-agent CLI

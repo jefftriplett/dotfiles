@@ -15,6 +15,7 @@ mod copilot 'copilot.justfile'
 mod glm 'glm.justfile'
 mod llm-cli 'llm-cli.justfile'
 mod ollama 'ollama.justfile'
+mod pax 'pax.justfile'
 mod pi-coding-agent 'pi-coding-agent.justfile'
 
 # list all available recipes
@@ -33,6 +34,7 @@ mod pi-coding-agent 'pi-coding-agent.justfile'
     just llm glm fmt
     just llm llm-cli fmt
     just llm ollama fmt
+    just llm pax fmt
     just llm pi-coding-agent fmt
 
 # check for outdated AI/LLM tools
@@ -56,6 +58,10 @@ outdated:
     done
 
     echo ""
+    echo "==> Checking Pax..."
+    uv tool list --outdated | grep '^pydantic-ai-pax ' || true
+
+    echo ""
     echo "==> Checking Claude Code..."
     command claude --version 2>/dev/null || echo "Claude Code not installed"
 
@@ -67,4 +73,5 @@ outdated:
     # -just llm copilot upgrade
     -just llm glm upgrade
     -just llm llm-cli upgrade
+    -just llm pax upgrade
     -just llm pi-coding-agent upgrade
