@@ -50,12 +50,11 @@ justfile := justfile_directory() + "/.justfiles/homebrew.justfile"
 
     # echo "All started services have been restarted."
 
-# stop specific Homebrew services (with non-fatal errors)
-@services-stop:
-    # -brew services stop yabai
-    # -brew services stop spacebar
-    # -brew services stop skhd
-    -brew services stop ollama
+# stop the Ollama Homebrew service
+@stop-ollama:
+    brew services stop ollama
+
+alias services-stop := stop-ollama
 
 # update Homebrew package database
 @update:

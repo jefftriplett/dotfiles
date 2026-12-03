@@ -26,7 +26,6 @@ links = [
     "home/.tmux.conf",
     "home/.topframe",
     "home/bin",
-    "home/brew-manager.py",
     "home/Brewfile",
     "home/justfile",
     "home/minica-key.pem",

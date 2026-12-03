@@ -19,7 +19,7 @@ Available recipes:
         outdated          # list outdated Homebrew packages
         services          # list all Homebrew services
         services-restart  # restart all running Homebrew services
-        services-stop     # stop specific Homebrew services (with non-fatal errors)
+        stop-ollama       # stop the Ollama Homebrew service [alias: services-stop]
         update            # update Homebrew package database
         upgrade           # upgrade all outdated Homebrew packages
     llm:
@@ -75,6 +75,15 @@ Available recipes:
             list        # list all downloaded ollama models
             serve *ARGS # serve ollama in a tandem process with optional arguments
             setenv      # set ollama environment variables in launchctl
+
+        openclaw:
+            doctor    # run openclaw doctor to check configuration
+            health    # check openclaw health status
+            install   # install openclaw CLI
+            restart   # restart openclaw daemon
+            uninstall # uninstall openclaw CLI
+            upgrade   # upgrade openclaw to the latest version
+            version   # display openclaw version
 
         pi-coding-agent:
             help              # display pi CLI help
@@ -166,7 +175,7 @@ Available recipes:
 
     [services]
     restart              # restart Homebrew services
-    stop                 # stop all Homebrew services
+    stop-ollama          # stop the Ollama Homebrew service [alias: stop]
 
     [setup]
     bootstrap            # install and update all dependencies

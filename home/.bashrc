@@ -27,4 +27,7 @@ fi
 # eval "$(atuin init bash)"
 
 # OpenClaw Completion
-source "/Users/jefftriplett/.openclaw/completions/openclaw.bash"
+if [[ -r "$HOME/.openclaw/completions/openclaw.bash" ]]; then
+    # shellcheck source=/dev/null
+    source "$HOME/.openclaw/completions/openclaw.bash"
+fi

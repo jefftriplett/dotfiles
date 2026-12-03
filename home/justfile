@@ -41,6 +41,7 @@ alias lock := freeze
     echo "==> Creating symlinks..."
     homesick symlink
 
+    if [ "$(uname -s)" = "Darwin" ]; then just macos::xcode-bootstrap; fi
     if [ "$(uname -s)" = "Darwin" ]; then \
         if [ -f "Brewfile.{{ HOST }}" ]; then \
             echo "==> Installing Homebrew dependencies from Brewfile.{{ HOST }}..."; \
@@ -51,7 +52,6 @@ alias lock := freeze
         fi; \
     fi
 
-    just macos::xcode-bootstrap
     just mise::bootstrap
     just python::bootstrap
 
@@ -193,10 +193,12 @@ alias lock := freeze
 @restart:
     just homebrew::services-restart
 
-# stop all Homebrew services
+# stop the Ollama Homebrew service
 [group("services")]
-@stop:
-    just homebrew::services-stop
+@stop-ollama:
+    just homebrew::stop-ollama
+
+alias stop := stop-ollama
 
 # ----------------------------------------------------------------
 # Quick access shortcuts

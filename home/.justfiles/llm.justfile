@@ -10,7 +10,7 @@ justfile := justfile_directory() + "/.justfiles/llm.justfile"
 mod claude 'claude.justfile'
 mod clawdhub 'clawdhub.justfile'
 mod codex 'codex.justfile'
-# mod openclaw 'openclaw.justfile'
+mod openclaw 'openclaw.justfile'
 mod copilot 'copilot.justfile'
 mod glm 'glm.justfile'
 mod llm-cli 'llm-cli.justfile'
@@ -29,7 +29,7 @@ mod pi-coding-agent 'pi-coding-agent.justfile'
     just llm clawdhub fmt
     just llm codex fmt
     just llm copilot fmt
-    # just llm openclaw fmt
+    just llm openclaw fmt
     just llm glm fmt
     just llm llm-cli fmt
     just llm ollama fmt
@@ -67,5 +67,4 @@ outdated:
     # -just llm copilot upgrade
     -just llm glm upgrade
     -just llm llm-cli upgrade
-    # -just llm openclaw upgrade
     -just llm pi-coding-agent upgrade

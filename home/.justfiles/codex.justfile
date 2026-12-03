@@ -20,7 +20,7 @@ package := "@openai/codex"
 
 # open Codex configuration file in Sublime Text
 @config:
-    command codex --config
+    subl "${CODEX_HOME:-$HOME/.codex}/config.toml"
 
 # install Codex CLI
 @install:
