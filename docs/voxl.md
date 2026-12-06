@@ -43,7 +43,8 @@ the same either way.
 
 voxl needs **Screen Recording** to stream and **Accessibility** to take input.
 Without Screen Recording it exits with `video init failed: display 1 is not
-available for capture`. Without Accessibility it streams but ignores the
+available for capture`. A sleeping display gives the same error, so wake it
+first with `caffeinate -u -t 3`. Without Accessibility it streams but ignores the
 viewer's mouse and keys.
 
 macOS checks the app that starts voxl, not voxl itself, so the grant depends
@@ -68,7 +69,7 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibil
 | --- | ------- |
 | mac-mini-pro-2023 | Herdr: Screen Recording and Accessibility. Herdr Core: Screen Recording, so `hc run` works |
 | mac-studio-2023 | Herdr Core: Screen Recording, so `hc run` works |
-| mba-2025 | Herdr Core got Screen Recording on 2026-12-01, but voxl still exited with `video init failed` on 2026-12-06. Grant it again |
+| mba-2025 | Herdr Core: Screen Recording, so `hc run` works |
 
 ## Password
 
