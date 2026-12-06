@@ -70,32 +70,10 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibil
 | mac-studio-2023 | Herdr Core: Screen Recording, so `hc run` works |
 | mba-2025 | Herdr Core got Screen Recording on 2026-12-01, but voxl still exited with `video init failed` on 2026-12-06. Grant it again |
 
-## One password for all three Macs
+## Password
 
-All three Macs use the same password, so one password signs in to any of
-them. Each Mac keeps it in `~/.config/voxl/password` (mode `600`), and the
-start command reads it into `VOXL_PASSWORD`. Never commit the password or
-write it into these docs.
-
-To set or change it, write the same value to the file on every Mac, then
-restart voxl on each one:
-
-```shell
-umask 077
-printf %s "$NEW_PASSWORD" > ~/.config/voxl/password
-```
-
-Check that all three files match without printing the password:
-
-```shell
-for h in mac-studio-2023 mac-mini-pro-2023 mba-2025; do
-  echo "$h $(ssh "$h" 'shasum -a 256 ~/.config/voxl/password' | cut -c1-12)"
-done
-```
-
-Without `VOXL_PASSWORD`, voxl makes up a new password at each start and prints
-it. That password does not match the others, so always start voxl with the
-command below.
+Each Mac keeps its voxl password in `~/.config/voxl/password`. The start
+command below reads it into `VOXL_PASSWORD`.
 
 ## HTTPS certificates
 
@@ -158,12 +136,8 @@ use that name in browsers and scripts.
 Open `https://<host>.tail7129b.ts.net:6901/` in a browser on any Mac on the
 tailnet, and sign in with any user name and the password. Or open
 `https://<host>.tail7129b.ts.net:6901/?token=<password>` to skip the prompt.
-The token is the password, not a separate value. Add `?stats` for an FPS
+Add `?stats` for an FPS
 overlay.
-
-The Vivaldi default profile has a bookmark named `<host> voxl` for each Mac,
-with the token in the URL. When the password changes, update all three
-bookmarks.
 
 Check a running voxl from another Mac:
 
