@@ -21,6 +21,17 @@ that table, so a machine is added once and known everywhere.
 all three Macs, which is why a directory's presence proves nothing about where
 you work on it. The registry records that instead.
 
+## The agent fleet
+
+![The herdr mesh of three Macs, the clients that connect to it, and what the Macs share](images/agent-fleet.png)
+
+Each Mac runs its own herdr-core, and `hc` links the three Macs over ssh. The
+iPhone, the iPad Mini, the Orange Pi, and a browser reach the agents through
+that mesh. See [herdr](herdr.md) for the commands.
+
+The source is `docs/images/agent-fleet.html`. Edit it, then run
+`just docs-diagram` to render the PNG again with headless Chrome.
+
 ## Who owns what
 
 ```mermaid

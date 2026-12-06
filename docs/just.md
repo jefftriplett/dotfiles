@@ -161,6 +161,7 @@ Available recipes:
 
     [docs]
     docs-build           # build the manual into site/ with zensical
+    docs-diagram         # render docs/images/agent-fleet.png from its HTML source
     docs-serve           # serve the manual locally with live reload
     update-docs          # regenerate the recipe list in docs/just.md using cog [alias: update-readme-docs]
 

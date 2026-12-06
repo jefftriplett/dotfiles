@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agent Fleet</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical map of the user's own machines
+   IDEA the Dracula theme the user runs on every Mac, as a system diagram
+   PICTURE the fleet map: remote devices, the herdr mesh of three Macs, shared layers, with real connector lines
+   COLOUR Dracula night ground (Alucard by day), purple for hc links, cyan Tailscale, green Syncthing, pink secrets
+   TYPE Inter Tight display + Inter text, JetBrains Mono for commands only
+   LAYOUT laptop: three columns with the mesh in the wide centre, network and secrets under it; phone: one column in that order */
+:root{color-scheme:light dark;--bg:light-dark(#fffbeb,#282a36);--panel:light-dark(#ffffff,#303241);--panel2:light-dark(#f4efdc,#3a3d4e);--line:light-dark(#d9d2b8,#4b4f64);--ink:light-dark(#1f1f1f,#f8f8f2);--mute:light-dark(#5b5a52,#b4b8cf);--purple:light-dark(#644ac9,#bd93f9);--cyan:light-dark(#036a96,#8be9fd);--green:light-dark(#14710a,#50fa7b);--pink:light-dark(#a3144d,#ff79c6);--orange:light-dark(#a34d14,#ffb86c);--grey:light-dark(#8a8676,#7b8099)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1320px;margin:0 auto}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,50px);font-weight:700}
+h2{font-size:26px;font-weight:700;margin-bottom:14px}
+h3{font-size:20px;font-weight:700}
+code{font:500 14px/1.4 "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.top{display:grid;grid-template-columns:minmax(0,1fr);gap:24px 48px;align-items:end;margin-bottom:28px}
+.lede{color:var(--mute);font-size:17px;max-width:62ch;margin:12px 0 0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(7em,1fr));gap:12px}
+.fig1{border-top:2px solid var(--purple);padding-top:8px}
+.fig1 b{display:block;font:700 clamp(28px,3.4vw,38px)/1 "Inter Tight",sans-serif;white-space:nowrap}
+.fig1 span{color:var(--mute);font-size:14px}
+.key{display:flex;flex-wrap:wrap;gap:8px 22px;font-size:14px;color:var(--mute);margin:0 0 22px}
+.key i{display:inline-block;width:30px;height:0;border-top:2px solid;vertical-align:middle;margin-right:8px}
+.k-hc{border-color:var(--purple)}.k-ts{border-color:var(--cyan);border-top-style:dashed!important}.k-sy{border-color:var(--green);border-top-style:dotted!important;border-top-width:3px!important}.k-se{border-color:var(--pink);border-top-style:dotted!important;border-top-width:3px!important}.k-gi{border-color:var(--grey)}
+.map{position:relative;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:40px 48px;align-items:start}
+.map>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;overflow:visible}
+.col{position:relative;z-index:1;display:grid;gap:14px}
+.colhead{font-size:14px;color:var(--mute);margin:0 0 2px}
+.colhead b{color:var(--purple);margin-right:6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card p{margin:6px 0 0;color:var(--mute);font-size:15px}
+.card h3+.spec{margin-top:2px}
+.spec{color:var(--mute);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font-size:13px;padding:3px 9px;border-radius:999px;background:var(--panel2);white-space:nowrap}
+.chip.p{color:var(--purple);box-shadow:inset 0 0 0 1px var(--purple);background:transparent}
+.chip.t{color:var(--cyan);box-shadow:inset 0 0 0 1px var(--cyan);background:transparent}
+.mesh{position:relative;z-index:1;border:2px solid var(--purple);border-radius:16px;padding:18px 58px 18px 18px;background:color-mix(in srgb,var(--purple) 6%,var(--bg));display:grid;gap:12px}
+.meshhead{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
+.meshhead h3{font-size:26px}
+.live{font-size:13px;color:var(--green);white-space:nowrap}
+.live::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);margin-right:6px}
+.mac{display:grid;grid-template-columns:52px minmax(0,1fr);gap:14px;align-items:start}
+.mac svg{width:52px;height:44px}
+.role{display:inline-block;font-size:13px;color:var(--orange);margin-left:8px;font-weight:600}
+.agents{background:var(--panel2);border-radius:12px;padding:14px 16px}
+.agents .lab{font-size:14px;color:var(--purple);font-weight:600}
+.agents .chip{background:var(--panel)}
+.shared{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;position:relative;z-index:1}
+.shared h2{grid-column:1/-1;margin-bottom:0}
+.shared .card{border-width:1px 1px 1px 4px}
+#repo{border-left-color:var(--grey)}#sync,#reg{border-left-color:var(--green)}#ts{border-left-color:var(--cyan)}#op{border-left-color:var(--pink)}#clip{border-left-color:var(--purple)}
+svg .hc{stroke:var(--purple);stroke-width:2;fill:none}
+svg .ts{stroke:var(--cyan);stroke-width:2;fill:none;stroke-dasharray:7 6}
+svg .sy{stroke:var(--green);stroke-width:2.5;fill:none;stroke-dasharray:1 6;stroke-linecap:round}
+svg .se{stroke:var(--pink);stroke-width:2.5;fill:none;stroke-dasharray:1 6;stroke-linecap:round}
+svg .gi{stroke:var(--grey);stroke-width:1.5;fill:none}
+svg .dot{stroke:var(--bg);stroke-width:2}
+svg text{font:600 12px Inter,sans-serif;fill:var(--purple);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.lower{display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:14px;border-bottom:1px solid var(--line);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--line);padding:9px 10px 9px 0;vertical-align:top}
+td:first-child{white-space:nowrap}
+.diff p{margin:0 0 12px;color:var(--mute)}
+.diff strong{color:var(--ink)}
+.src{font-size:13px;color:var(--mute);margin-top:22px}
+@media(max-width:1060px){.map{grid-template-columns:minmax(0,1fr);gap:22px}.map>svg{display:none}.shared{grid-template-columns:repeat(2,minmax(0,1fr))}.mesh{padding-right:18px}.lower{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.top{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.shared{grid-template-columns:minmax(0,1fr)}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 0;white-space:normal!important}}
+</style>
+
+<section class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Agent fleet</h1>
+      <p class="lede">Each Mac runs its own herdr-core, so its agents keep running when a window closes. <code>hc</code> links the three Macs over ssh, and every other device reaches the agents through that mesh.</p>
+    </div>
+  </div>
+
+
+  <div class="map" id="map">
+    <svg id="wires" aria-hidden="true"></svg>
+
+    <div class="col">
+      <p class="colhead"><b>01</b>Where the agents live</p>
+      <div class="mesh" id="mesh">
+        <div class="meshhead"><h3>herdr mesh</h3><span class="live">herdr-core on every Mac</span></div>
+        <div class="card mac" id="studio">
+          <svg viewBox="0 0 52 44"><rect x="6" y="6" width="40" height="30" rx="5" fill="none" stroke="currentColor" stroke-width="2.5" style="color:var(--purple)"/><circle cx="14" cy="27" r="2" fill="currentColor" style="color:var(--purple)"/><rect x="24" y="25" width="14" height="3" rx="1.5" fill="currentColor" style="color:var(--purple)"/></svg>
+          <div><h3>Mac Studio<span class="role">Work</span></h3>
+            <div class="spec">2023, M2 Max, 64 GB. <code>mac-studio-2023</code></div>
+            <p>Runs most of the long-running agent sessions. The Stream Deck, pedal, ATEM, and UPS connect here.</p>
+            <div class="chips"><span class="chip p">Herdr desktop</span><span class="chip p">hc</span><span class="chip">voxl</span></div></div>
+        </div>
+        <div class="card mac" id="mini">
+          <svg viewBox="0 0 52 44"><rect x="6" y="14" width="40" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2.5" style="color:var(--purple)"/><circle cx="14" cy="23" r="2" fill="currentColor" style="color:var(--purple)"/></svg>
+          <div><h3>Mac Mini Pro<span class="role">Home office</span></h3>
+            <div class="spec">2023, M2 Pro, 32 GB. <code>mac-mini-pro-2023</code></div>
+            <p>Runs the sessions for side projects. Ollama runs local models here, and <code>llm</code> reaches them with <code>llm-ollama</code>.</p>
+            <div class="chips"><span class="chip p">Herdr desktop</span><span class="chip p">hc</span><span class="chip p">Hermes</span><span class="chip">voxl</span><span class="chip">Ollama</span></div></div>
+        </div>
+        <div class="card mac" id="air">
+          <svg viewBox="0 0 52 44"><rect x="10" y="8" width="32" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="2.5" style="color:var(--purple)"/><path d="M4 34h44l-3 4H7z" fill="currentColor" style="color:var(--purple)"/></svg>
+          <div><h3>MacBook Air<span class="role">Travel</span></h3>
+            <div class="spec">2025, M4, 32 GB. <code>mba-2025</code></div>
+            <p>The laptop. When it sleeps, its own terminals pause, but the agents on the desktops continue.</p>
+            <div class="chips"><span class="chip p">Herdr desktop</span><span class="chip p">hc</span><span class="chip">voxl</span></div></div>
+        </div>
+        <div class="agents">
+          <div class="lab">Agent layer, on every Mac</div>
+          <div class="chips">
+            <span class="chip">Claude Code</span><span class="chip">Codex</span><span class="chip">OpenCode</span><span class="chip">Gemini CLI</span><span class="chip">pi-coding-agent</span><span class="chip">Pax</span><span class="chip">GLM</span><span class="chip">llm</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <p class="colhead"><b>02</b>Clients that connect to it</p>
+      <div class="card" id="phone">
+        <h3>iPhone</h3>
+        <p>Herdr mobile opens terminals on herdr-core over SSH.</p>
+        <div class="chips"><span class="chip p">Herdr mobile</span><span class="chip t">Tailscale</span></div>
+      </div>
+      <div class="card" id="ipad">
+        <h3>iPad Mini</h3>
+        <p>Herdr mobile opens terminals on herdr-core over SSH.</p>
+        <div class="chips"><span class="chip p">Herdr mobile</span><span class="chip t">Tailscale</span></div>
+      </div>
+      <div class="card" id="pi">
+        <h3>Orange Pi Zero 2W</h3>
+        <div class="spec"><code>opi-z2w2-2026</code></div>
+        <p>Drives an HDMI screen. At boot, sway starts <code>hc</code> in foot.</p>
+        <div class="chips"><span class="chip p">hc client</span><span class="chip">sway</span></div>
+      </div>
+      <div class="card" id="web">
+        <h3>Any browser</h3>
+        <p>voxl streams the desktop of a Mac.</p>
+        <div class="chips"><span class="chip">voxl</span><span class="chip t">Tailscale</span></div>
+      </div>
+    </div>
+
+    </div>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap lower">
+  <div>
+    <h2>Daily commands</h2>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>hc machine ls</code></td><td>Lists the Macs that this herdr-core knows.</td></tr>
+        <tr><td><code>hc run --on mac-studio-2023 claude</code></td><td>Starts an agent in a terminal on the Studio.</td></tr>
+        <tr><td><code>hc ls</code></td><td>Lists the live terminals.</td></tr>
+        <tr><td><code>hc attach &lt;t&gt;</code></td><td>Attaches to one terminal.</td></tr>
+        <tr><td><code>workon &lt;name&gt;</code></td><td>Opens a project on the Mac that owns it.</td></tr>
+        <tr><td><code>just upgrade</code></td><td>Updates the dotfiles, Homebrew, and the agent CLIs.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+    <div class="shared">
+      <h2>What the Macs share</h2>
+      <div class="card" id="repo">
+        <h3>Dotfiles repo</h3>
+        <p>homesick links <code>home/</code> into <code>~</code>. Each host has its own Brewfile. <code>just upgrade</code> pulls, installs, and upgrades the agent CLIs.</p>
+      </div>
+      <div class="card" id="sync">
+        <h3>Syncthing</h3>
+        <p>Keeps <code>~/Projects</code> and <code>~/Work</code> the same on all three Macs.</p>
+        <div class="chips"><span class="chip t">Tailscale</span></div>
+      </div>
+      <div class="card" id="reg">
+        <h3>Project registry</h3>
+        <p><code>~/Projects/projects.toml</code> records which Mac owns a project. <code>workon</code> goes there with mosh.</p>
+      </div>
+      <div class="card" id="ts">
+        <h3>Tailscale</h3>
+        <p>MagicDNS gives each Mac its ssh name. A Tailscale tag on this page means that the link goes over the tailnet.</p>
+      </div>
+      <div class="card" id="op">
+        <h3>1Password</h3>
+        <p>Provides the SSH agent and the CLI. The ssh config and keys stay local on each Mac and never go in the repo.</p>
+      </div>
+      <div class="card" id="clip">
+        <h3>ssh-clipboard</h3>
+        <p>Shares one clipboard across the Macs over ssh.</p>
+      </div>
+    </div>
+</div>
+<div class="wrap"><p class="src">From the dotfiles manual: <code>docs/overview.md</code>, <code>docs/machines.md</code>, and <code>docs/herdr.md</code>.</p></div>
+</section>
+
+<script>
+{
+  const map = document.getElementById('map');
+  const svg = document.getElementById('wires');
+  const $ = id => document.getElementById(id);
+  const draw = () => {
+    if (getComputedStyle(svg).display === 'none') { svg.innerHTML = ''; return; }
+    const m = map.getBoundingClientRect();
+    const box = id => { const r = $(id).getBoundingClientRect(); return { l: r.left - m.left, r: r.right - m.left, t: r.top - m.top, b: r.bottom - m.top, cx: r.left - m.left + r.width / 2, cy: r.top - m.top + r.height / 2 }; };
+    const mesh = box('mesh');
+    const clampY = y => Math.max(mesh.t + 24, Math.min(mesh.b - 24, y));
+    let out = '';
+    const dot = (x, y, cls) => `<circle class="dot" cx="${x}" cy="${y}" r="4.5" style="fill:var(--${cls})"/>`;
+    const H = (x1, y, x2, cls, col) => { out += `<path class="${cls}" d="M${x1} ${y}H${x2}"/>` + dot(x1, y, col) + dot(x2, y, col); };
+    const a = box('studio'), b = box('mini'), c = box('air');
+    const arc = (p, q, bulge) => `<path class="hc" d="M${p.r} ${p.cy}C${p.r + bulge} ${p.cy} ${q.r + bulge} ${q.cy} ${q.r} ${q.cy}"/>`;
+    out += arc(a, b, 22) + arc(b, c, 22) + arc(a, c, 40);
+    [a, b, c].forEach(n => out += dot(n.r, n.cy, 'purple'));
+    out += `<text x="${a.r + 30}" y="${(a.cy + c.cy) / 2 - 8}" text-anchor="middle">hc</text>`;
+    svg.innerHTML = out;
+  };
+  const ro = new ResizeObserver(draw);
+  ro.observe(map);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
+  draw();
+}
+</script>
+
+</html>

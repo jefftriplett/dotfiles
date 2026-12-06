@@ -244,3 +244,14 @@ alias update-readme-docs := update-docs
 [group("docs")]
 @docs-serve:
     cd "{{ DOTFILES_DIR }}" && uvx zensical serve
+
+# render docs/images/agent-fleet.png from its HTML source
+[group("docs")]
+@docs-diagram:
+    cd "{{ DOTFILES_DIR }}/docs/images" && \
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+        --headless=new --hide-scrollbars --force-device-scale-factor=2 \
+        --blink-settings=preferredColorScheme=0 --virtual-time-budget=5000 \
+        --window-size=1600,1790 --screenshot="$PWD/agent-fleet.png" \
+        "file://$PWD/agent-fleet.html" 2>/dev/null && \
+        oxipng -o 4 --strip safe -q agent-fleet.png
