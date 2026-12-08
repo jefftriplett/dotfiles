@@ -1,0 +1,36 @@
+#!/bin/bash
+# Serve this Mac's screen with voxl over HTTPS on its Tailscale address.
+# Run by the com.jefftriplett.voxl LaunchAgent; see docs/voxl.md.
+set -euo pipefail
+
+conf="$HOME/.config/voxl"
+
+voxl=""
+for candidate in \
+    "$HOME/.cargo/bin/voxl" \
+    "$HOME/.local/share/mise/installs/rust/latest/bin/voxl"; do
+    if [[ -x "$candidate" ]]; then
+        voxl="$candidate"
+        break
+    fi
+done
+if [[ -z "$voxl" ]]; then
+    echo "voxl-serve: voxl not found; run cargo install voxl-server" >&2
+    exit 1
+fi
+
+tailscale=$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)
+addr=$("$tailscale" ip -4 | head -1)
+
+cert=$(ls "$conf"/*.crt | head -1)
+host=$(basename "$cert" .crt)
+
+VOXL_PASSWORD=$(cat "$conf/password")
+export VOXL_PASSWORD
+
+exec "$voxl" \
+    --addr="$addr" \
+    --port=6901 \
+    --tls-cert="$conf/$host.crt" \
+    --tls-key="$conf/$host.key" \
+    --allowed-hosts="$host,${host%%.*}"

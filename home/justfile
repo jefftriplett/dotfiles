@@ -17,6 +17,7 @@ mod mole '.justfiles/mole.justfile'
 mod python '.justfiles/python.justfile'
 mod ssh-clipboard '.justfiles/ssh-clipboard.justfile'
 mod syncthing '.justfiles/syncthing.justfile'
+mod voxl '.justfiles/voxl.justfile'
 
 HOST := `hostname -s`
 RICH_THEME := "dracula"
@@ -72,6 +73,7 @@ alias lock := freeze
     just python fmt
     just ssh-clipboard fmt
     just syncthing fmt
+    just voxl fmt
 
 # update lockfiles without installing dependencies
 [group("utils")]
