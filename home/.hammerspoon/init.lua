@@ -165,9 +165,16 @@ wifi_watcher = hs.wifi.watcher.new(wifi_changed_callback):start()
 
 -- Toggle an application between being the frontmost app, and being hidden
 function toggle_application(_app)
+    -- _app is an app name or a bundle ID (e.g. 'com.superlogical.rex').
+    -- Use a bundle ID when the name also matches helper apps.
+    local isBundleID = _app:find('%.') and not _app:find(' ')
     local app = hs.application.find(_app)
     if not app then
-        hs.application.launchOrFocus(_app)
+        if isBundleID then
+            hs.application.launchOrFocusByBundleID(_app)
+        else
+            hs.application.launchOrFocus(_app)
+        end
         return
     end
     local mainwin = app:mainWindow()
@@ -237,6 +244,14 @@ end)
 
 bindKey(hyper, 'O', "Toggle Obsidian", function()
     toggle_application('Obsidian')
+end)
+
+bindKey(hyper, 'H', "Toggle Herdr", function()
+    toggle_application('dev.herdr.app')
+end)
+
+bindKey(hyper, 'J', "Toggle Rex", function()
+    toggle_application('com.superlogical.rex')
 end)
 
 bindKey(hyper, '.', "Window hints for this app", function()

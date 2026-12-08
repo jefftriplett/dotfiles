@@ -14,8 +14,9 @@ display, and application toggles. The configuration lives in `home/.hammerspoon/
 
 Press <kbd>hyper</kbd> + <kbd>r</kbd> to reload the configuration.
 
-Hold <kbd>hyper</kbd> + <kbd>/</kbd> to show every hotkey with what it does.
-The list goes away when you let go.
+Press <kbd>hyper</kbd> + <kbd>/</kbd> to show every hotkey with what it does.
+The list stays up until you press any key or click. That key is swallowed, so
+it does not type into the app underneath.
 
 ## Adding a hotkey
 
@@ -27,6 +28,10 @@ bindKey(hyper, 'V', "Toggle Vivaldi", function()
     toggle_application('Vivaldi')
 end)
 ```
+
+`toggle_application` takes an app name or a bundle ID. Use the bundle ID when
+the name also matches a helper app: `Rex` also matches the Dock helper for Rex,
+and `Herdr` also matches Herdr Core.
 
 A hotkey bound with `hs.hotkey.bind` still works, but the list shows only its
 keys. Passing a message to `hs.hotkey.bind` would show an alert on every press.
@@ -111,12 +116,14 @@ grid without swapping, run `hs -c 'fix2x2Grid()'`.
 | Messages      | <kbd>hyper</kbd> + <kbd>a</kbd> |
 | Vivaldi       | <kbd>hyper</kbd> + <kbd>v</kbd> |
 | Obsidian      | <kbd>hyper</kbd> + <kbd>o</kbd> |
+| Herdr         | <kbd>hyper</kbd> + <kbd>h</kbd> |
+| Rex           | <kbd>hyper</kbd> + <kbd>j</kbd> |
 
 ## Utilities
 
 | Action                       | Key Combination              |
 | ---------------------------- | ---------------------------- |
-| show all hotkeys (hold)      | <kbd>hyper</kbd> + <kbd>/</kbd> |
+| show all hotkeys             | <kbd>hyper</kbd> + <kbd>/</kbd> |
 | window hints (current app)   | <kbd>hyper</kbd> + <kbd>.</kbd> |
 | battery/screen callbacks     | <kbd>hyper</kbd> + <kbd>,</kbd> |
 | display watcher status       | <kbd>hyper</kbd> + <kbd>0</kbd> |
