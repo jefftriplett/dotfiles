@@ -116,8 +116,25 @@ Use the same command with `--on mba-2025`. On the Studio, leave out `--on`
 and replace `$(tailscale ip -4)` with `100.112.23.33`, because the Studio has
 no `tailscale` command.
 
-Nothing starts voxl after a reboot yet. Start it again with the command
-above.
+### As a LaunchAgent
+
+`com.jefftriplett.voxl` starts voxl at login and starts it again when it
+exits, for example after the display sleeps. It runs `~/bin/voxl-serve`, which
+finds voxl, the certificate, the password file, and the Tailscale address on
+each Mac. The log is `~/.local/log/voxl.log`.
+
+```shell
+just voxl service-install   # copy the plist and load it
+just voxl status            # state and the end of the log
+just voxl restart
+just voxl stop              # until the next login
+just voxl wake              # wake the display, so voxl can capture it
+```
+
+Under launchd, macOS checks the `voxl` binary itself, not Herdr Core, so grant
+that binary Screen Recording and Accessibility on each Mac. A new build from
+`cargo install` needs the grants again. The agent is installed on all three
+Macs but stopped until those grants are in, and voxl runs from `hc run` meanwhile.
 
 Add `--read-only` to let someone watch without taking control.
 
