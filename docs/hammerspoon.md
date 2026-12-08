@@ -7,12 +7,29 @@ display, and application toggles. The configuration lives in `home/.hammerspoon/
 | ---- | ------- |
 | `init.lua` | Loads the modules, sets the window grid per screen, starts the system watchers, binds the application hotkeys |
 | `config.lua` | Display names, window grid sizes, and application layouts |
-| `keys.lua` | Defines the `hyper` modifier |
+| `keys.lua` | Defines the `hyper` modifier, the `bindKey` helper, and the <kbd>hyper</kbd> + <kbd>/</kbd> cheat sheet |
 | `sizeup.lua` | Window movement hotkeys (SizeUp emulation) |
 | `display_grid.lua` | Arranges the four displays on the Studio |
 | `logger.lua`, `tabletools.lua` | Logging and table helpers |
 
 Press <kbd>hyper</kbd> + <kbd>r</kbd> to reload the configuration.
+
+Hold <kbd>hyper</kbd> + <kbd>/</kbd> to show every hotkey with what it does.
+The list goes away when you let go.
+
+## Adding a hotkey
+
+Bind hotkeys with `bindKey` from `keys.lua`, not `hs.hotkey.bind`. Its
+description shows in the <kbd>hyper</kbd> + <kbd>/</kbd> list:
+
+```lua
+bindKey(hyper, 'V', "Toggle Vivaldi", function()
+    toggle_application('Vivaldi')
+end)
+```
+
+A hotkey bound with `hs.hotkey.bind` still works, but the list shows only its
+keys. Passing a message to `hs.hotkey.bind` would show an alert on every press.
 
 ## Modifiers
 
@@ -99,6 +116,7 @@ grid without swapping, run `hs -c 'fix2x2Grid()'`.
 
 | Action                       | Key Combination              |
 | ---------------------------- | ---------------------------- |
+| show all hotkeys (hold)      | <kbd>hyper</kbd> + <kbd>/</kbd> |
 | window hints (current app)   | <kbd>hyper</kbd> + <kbd>.</kbd> |
 | battery/screen callbacks     | <kbd>hyper</kbd> + <kbd>,</kbd> |
 | display watcher status       | <kbd>hyper</kbd> + <kbd>0</kbd> |
