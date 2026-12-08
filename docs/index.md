@@ -70,6 +70,7 @@ is set inside each app.
 | [cmux](https://cmuxthemes.com/themes/dracula/) | Inherits `theme = dracula` from the Ghostty config; `cmux themes list` should name that file as its source |
 | [Ghostty](https://draculatheme.com/ghostty) | `home/.config/ghostty/config` and the `dracula` palette file next to it |
 | [Obsidian](https://draculatheme.com/obsidian) | Set per vault in the appearance settings |
+| [Rex](rex.md#theme-and-font) | Imported from Ghostty's `Dracula` theme file, set by hand on each Mac |
 | [Slack](https://draculatheme.com/slack) | Set in the app |
 | [Starship](https://draculatheme.com/starship) | Dracula hex colors in `home/.config/starship.toml` |
 | [Sublime Text](https://draculatheme.com/sublime) | `home/.config/sublime-text/`, color scheme and Package Control entry |

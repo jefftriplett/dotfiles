@@ -37,6 +37,7 @@ nav = [
     { "Mole" = "mole.md" },
     { "Moshi" = "moshi.md" },
     { "Project Registry" = "projects.md" },
+    { "Rex" = "rex.md" },
     { "Rust Rewrites" = "rust-rewrites.md" },
     { "ssh-clipboard" = "ssh-clipboard.md" },
     { "Stream Deck" = "stream-deck.md" },
