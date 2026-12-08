@@ -201,7 +201,7 @@ function swapTopDisplays()
     applyGrid(true)
 end
 
-hs.hotkey.bind(hyper, "f", swapTopDisplays)
+bindKey(hyper, "f", "Swap top displays in 2x2 grid", swapTopDisplays)
 
 -- Log every display, the slot it was classified into, and where it is now.
 function dumpDisplayGrid()
@@ -221,4 +221,4 @@ function dumpDisplayGrid()
     hs.alert.show("Display config dumped to console")
 end
 
-hs.hotkey.bind(hyper, "9", dumpDisplayGrid)
+bindKey(hyper, "9", "Log display grid to console", dumpDisplayGrid)

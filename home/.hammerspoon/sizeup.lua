@@ -14,47 +14,47 @@ local sizeup = { }
 
 --- Split Screen Actions ---
 -- Send Window Left
-hs.hotkey.bind(hyper, "Left", function()
+bindKey(hyper, "Left", "Window to left half", function()
   sizeup.send_window_left()
 end)
 -- Send Window Right
-hs.hotkey.bind(hyper, "Right", function()
+bindKey(hyper, "Right", "Window to right half", function()
   sizeup.send_window_right()
 end)
 -- Send Window Up
-hs.hotkey.bind(hyper, "Up", function()
+bindKey(hyper, "Up", "Window to top half", function()
   sizeup.send_window_up()
 end)
 -- Send Window Down
-hs.hotkey.bind(hyper, "Down", function()
+bindKey(hyper, "Down", "Window to bottom half", function()
   sizeup.send_window_down()
 end)
 
 --- Quarter Screen Actions ---
 -- Send Window Upper Left
-hs.hotkey.bind({"ctrl", "alt", "shift"}, "Left", function()
+bindKey({"ctrl", "alt", "shift"}, "Left", "Window to top-left quarter", function()
   sizeup.send_window_upper_left()
 end)
 -- Send Window Upper Right
-hs.hotkey.bind({"ctrl", "alt", "shift"}, "Up", function()
+bindKey({"ctrl", "alt", "shift"}, "Up", "Window to top-right quarter", function()
   sizeup.send_window_upper_right()
 end)
 -- Send Window Lower Left
-hs.hotkey.bind({"ctrl", "alt", "shift"}, "Down", function()
+bindKey({"ctrl", "alt", "shift"}, "Down", "Window to bottom-left quarter", function()
   sizeup.send_window_lower_left()
 end)
 -- Send Window Lower Right
-hs.hotkey.bind({"ctrl", "alt", "shift"}, "Right", function()
+bindKey({"ctrl", "alt", "shift"}, "Right", "Window to bottom-right quarter", function()
   sizeup.send_window_lower_right()
 end)
 
 --- Multiple Monitor Actions ---
 -- Send Window Prev Monitor
-hs.hotkey.bind({ "ctrl", "alt" }, "Left", function()
+bindKey({ "ctrl", "alt" }, "Left", "Window to previous display", function()
   sizeup.send_window_prev_monitor()
 end)
 -- Send Window Next Monitor
-hs.hotkey.bind({ "ctrl", "alt" }, "Right", function()
+bindKey({ "ctrl", "alt" }, "Right", "Window to next display", function()
   sizeup.send_window_next_monitor()
 end)
 
@@ -62,18 +62,18 @@ end)
 -- Apple no longer provides any reliable API access to spaces.
 
 --- Snapback Action ---
-hs.hotkey.bind(hyper, "Z", function()
+bindKey(hyper, "Z", "Undo last window move", function()
   sizeup.snapback()
 end)
 
 --- Other Actions ---
 -- Make Window Full Screen
-hs.hotkey.bind(hyper, "M", function()
+bindKey(hyper, "M", "Maximize window", function()
   sizeup.maximize()
 end)
 
 -- Send Window Center
-hs.hotkey.bind(hyper, "C", function()
+bindKey(hyper, "C", "Center window at 60%", function()
   sizeup.move_to_center_relative({w=0.60, h=0.60})
 end)
 

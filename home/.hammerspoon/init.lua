@@ -24,7 +24,7 @@ require('display_grid')
 --------------------------------------------------
 
 -- reload script
-hs.hotkey.bind(hyper, 'r', function()
+bindKey(hyper, 'r', "Reload Hammerspoon config", function()
     hs.reload()
 end)
 
@@ -187,10 +187,10 @@ end
 -------------------------
 
 -- show grid
-hs.hotkey.bind(hyper, 'g', hs.grid.show)
+bindKey(hyper, 'g', "Show window grid", hs.grid.show)
 
 -- Display watcher status
-hs.hotkey.bind(hyper, '0', function()
+bindKey(hyper, '0', "Log watcher status to console", function()
     log.i('Watcher Status:')
     log.i('  battery_watcher:', battery_watcher)
     log.i('  caffeinate_watcher:', caffeinate_watcher)
@@ -199,47 +199,47 @@ hs.hotkey.bind(hyper, '0', function()
     log.i('  wifi_watcher:', wifi_watcher)
 end)
 
-hs.hotkey.bind(hyper, 'I', function()
+bindKey(hyper, 'I', "Toggle cmux", function()
     toggle_application('cmux')
 end)
 
-hs.hotkey.bind(hyper, 'D', function()
+bindKey(hyper, 'D', "Toggle Discord", function()
     toggle_application('Discord')
 end)
 
-hs.hotkey.bind(hyper, 'S', function()
+bindKey(hyper, 'S', "Toggle Slack", function()
     toggle_application('Slack')
 end)
 
-hs.hotkey.bind(hyper, 'T', function()
+bindKey(hyper, 'T', "Toggle Telegram", function()
     toggle_application('Telegram Desktop')
 end)
 
-hs.hotkey.bind(hyper, 'E', function()
+bindKey(hyper, 'E', "Toggle Sublime Text", function()
     toggle_application('Sublime Text')
 end)
 
-hs.hotkey.bind(hyper, 'W', function()
+bindKey(hyper, 'W', "Toggle Tower", function()
     toggle_application('Tower')
 end)
 
-hs.hotkey.bind(hyper, 'X', function()
+bindKey(hyper, 'X', "Toggle Zed", function()
     toggle_application('Zed')
 end)
 
-hs.hotkey.bind(hyper, 'A', function()
+bindKey(hyper, 'A', "Toggle Messages", function()
     toggle_application('Messages')
 end)
 
-hs.hotkey.bind(hyper, 'V', function()
+bindKey(hyper, 'V', "Toggle Vivaldi", function()
     toggle_application('Vivaldi')
 end)
 
-hs.hotkey.bind(hyper, 'O', function()
+bindKey(hyper, 'O', "Toggle Obsidian", function()
     toggle_application('Obsidian')
 end)
 
-hs.hotkey.bind(hyper, '.', function()
+bindKey(hyper, '.', "Window hints for this app", function()
     local win = hs.window.focusedWindow()
     if not win then
         hs.alert.show('No focused window')
@@ -248,7 +248,7 @@ hs.hotkey.bind(hyper, '.', function()
     hs.hints.windowHints(win:application():allWindows())
 end)
 
-hs.hotkey.bind(hyper, ',', function()
+bindKey(hyper, ',', "Re-run screen layout", function()
     battery_changed_callback()
     screens_changed_callback()
 end)
