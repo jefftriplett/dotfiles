@@ -206,10 +206,6 @@ bindKey(hyper, '0', "Log watcher status to console", function()
     log.i('  wifi_watcher:', wifi_watcher)
 end)
 
-bindKey(hyper, 'I', "Toggle cmux", function()
-    toggle_application('cmux')
-end)
-
 bindKey(hyper, 'D', "Toggle Discord", function()
     toggle_application('Discord')
 end)
@@ -226,11 +222,7 @@ bindKey(hyper, 'E', "Toggle Sublime Text", function()
     toggle_application('Sublime Text')
 end)
 
-bindKey(hyper, 'W', "Toggle Tower", function()
-    toggle_application('Tower')
-end)
-
-bindKey(hyper, 'X', "Toggle Zed", function()
+bindKey(hyper, 'K', "Toggle Zed", function()
     toggle_application('Zed')
 end)
 
