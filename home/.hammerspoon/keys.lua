@@ -50,12 +50,30 @@ local function showCheatSheet()
     table.insert(lines, '')
     table.insert(lines, 'Press any key to close')
 
+    local screen = hs.screen.mainScreen()
     cheatSheet = hs.alert.show(table.concat(lines, '\n'), {
         textFont = 'Menlo',
         textSize = 13,
         radius = 8,
         padding = 14,
-    }, hs.screen.mainScreen(), 'do-not-close')
+    }, screen, 'do-not-close')
+
+    -- hs.alert puts the top of a "centered" alert about a third of the
+    -- way down the screen, so a tall sheet sits low. Move its drawings
+    -- so the sheet is centered vertically.
+    for _, entry in ipairs(hs.alert._visibleAlerts) do
+        if entry.UUID == cheatSheet then
+            local screenFrame = screen:fullFrame()
+            local top = screenFrame.y + math.max(0, (screenFrame.h - entry.frame.h) / 2)
+            local dy = top - entry.frame.y
+            for _, d in ipairs(entry.drawings) do
+                local f = d:frame()
+                d:setTopLeft({ x = f.x, y = f.y + dy })
+            end
+            entry.frame.y = top
+            break
+        end
+    end
 
     -- Close on the next key press or click, and swallow that key so it
     -- does not type into the app underneath. Ignore key repeats from
