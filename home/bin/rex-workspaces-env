@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run rex-workspaces with our PATH. The Rex server starts with only
+# /usr/bin:/bin:/usr/sbin:/sbin, so it finds neither rex-workspaces
+# (Homebrew) nor rex (~/.local/bin). init.lua points the plugin's bin here.
+PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+export PATH
+exec /opt/homebrew/bin/rex-workspaces "$@"
