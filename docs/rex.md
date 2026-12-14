@@ -120,3 +120,21 @@ defaults read com.superlogical.rex | grep -E 'darkThemeID|terminalFont|Ligatures
   host added with `rex hosts add` alone isn't in that list.
 
 [rex]: https://www.superlogical.com/rex
+
+## rex-workspaces
+
+[rex-workspaces](https://github.com/babarot/rex-workspaces) opens a Rex
+session per Git repository and a tab per worktree. It is installed on the Mini
+and the Studio with `brew install babarot/tap/rex-workspaces`, and set up in
+`~/.config/rex/init.lua`, which is not in this repo yet.
+
+- **⌘N** picks a repository from `~/Projects` and `~/Work` and opens its
+  session.
+- **⌃⌘N** makes a worktree of the focused pane's repository in a new tab.
+- **Workspaces: Finish Worktree** in the command palette closes the tab and
+  removes the worktree, if its work is all in Git elsewhere.
+
+The Rex server starts with only `/usr/bin:/bin:/usr/sbin:/sbin` on its PATH,
+so it cannot find `rex-workspaces` or `rex`. `init.lua` sets
+`bin = "/Users/jefftriplett/bin/rex-workspaces-env"`, a wrapper that adds
+Homebrew and `~/.local/bin` to the PATH.
