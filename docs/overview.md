@@ -5,13 +5,14 @@ on three Macs. Everything under `home/` is linked into `~`. A small set of
 tools then divides the work between them. This page says which tool owns what,
 so you know where to look when something needs to change.
 
-## The three Macs
+## The machines
 
 | Key | ssh name | Role |
 | --- | -------- | ---- |
 | `studio` | `mac-studio-2023` | Desktop, most long-running tmux sessions |
 | `mini` | `mac-mini-pro-2023` | Desktop, tmux sessions for side projects |
 | `air` | `mba-2025` | Laptop; reports `MacBook-Air-2025` as its own hostname |
+| `beelink` | `beelink-minis-2026` | Beelink MINI S, Omarchy Linux; in `hc` and `projects machines` |
 
 The short keys and ssh names live in the `[machines]` table of the
 [project registry](machines.md). Every script that reaches another Mac reads

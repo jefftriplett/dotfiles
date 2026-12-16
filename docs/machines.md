@@ -7,7 +7,7 @@
 | `studio` | Mac Studio (2023) | M2 Max | 64 GB | Desktop, most long-running tmux sessions |
 | `mini` | Mac Mini Pro (2023) | M2 Pro | 32 GB | Desktop, second set of sessions |
 | `air` | MacBook Air (2025) | M4 | 32 GB | Laptop, portable dev |
-| `beelink` | Beelink MINI S (`beelink-minis-2026`) | Intel N150 | 16 GB | Omarchy Linux; on the tailnet at `beelink-minis-2026.tail7129b.ts.net` |
+| `beelink` | Beelink MINI S (`beelink-minis-2026`) | Intel N150 | 16 GB | Omarchy Linux; in `hc` and `projects machines`; on the tailnet at `beelink-minis-2026.tail7129b.ts.net` |
 
 ### Peripherals
 

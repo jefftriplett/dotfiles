@@ -54,12 +54,18 @@ through Tailscale MagicDNS or `~/.ssh/config`.
 ```shell
 hc machine add mac-studio-2023
 hc machine add mba-2025
+hc machine add beelink-minis-2026
 hc machine ls
 ```
 
-`hc machine add` checks the remote `hc` and saves the machine. The Mini has
-`mac-studio-2023`. The Air was asleep when the others were added, so run
-`hc machine add mba-2025` once it is awake.
+`hc machine add` checks the remote `hc` and saves the machine. Each Mac has the
+other two Macs and the Beelink (`beelink-minis-2026`, Omarchy Linux). The
+Beelink has its own `hc` in `~/.local/bin` and lingering turned on, so its
+terminals keep running after you log out.
+
+Each machine needs a `Host` entry in `~/.ssh/config`, before `Host *`, with
+`IdentityAgent none` and the local `~/.ssh/id_ed25519` key. Otherwise the
+1Password agent waits for an approval on the screen, and `hc` stalls.
 
 To work on another Mac:
 
