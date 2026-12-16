@@ -18,7 +18,12 @@ alias vmd="bunx vmd"
 # ~/.claude/settings.json (defaultMode bypassPermissions) and
 # ~/.codex/config.toml (approval_policy never, sandbox_mode danger-full-access).
 alias claude-agents="mise run claude-agents"
-alias claude-resume="mise run claude-resume"
+# pick up the most recent conversation in this folder
+alias claude-continue="claude --continue"
+alias codex-continue="codex resume --last"
+# choose an earlier conversation from a list
+alias claude-resume="claude --resume"
+alias codex-resume="codex resume"
 # alias copilot="mise run copilot"
 alias git-commit-msg-auto="mise run llm:git-commit-msg-auto"
 alias git-commit-msg="mise run llm:git-commit-msg"
