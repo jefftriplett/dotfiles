@@ -14,10 +14,11 @@ alias readme-md-generator="bunx readme-md-generator"
 alias vmd="bunx vmd"
 
 # setup AI/LLM/Mise aliases
-alias claude="mise run claude"
+# claude and codex run without prompts from their own config files:
+# ~/.claude/settings.json (defaultMode bypassPermissions) and
+# ~/.codex/config.toml (approval_policy never, sandbox_mode danger-full-access).
 alias claude-agents="mise run claude-agents"
 alias claude-resume="mise run claude-resume"
-alias codex="mise run codex"
 # alias copilot="mise run copilot"
 alias git-commit-msg-auto="mise run llm:git-commit-msg-auto"
 alias git-commit-msg="mise run llm:git-commit-msg"
