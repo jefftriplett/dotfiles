@@ -111,6 +111,7 @@ grid without swapping, run `hs -c 'fix2x2Grid()'`.
 | Telegram Desktop | <kbd>hyper</kbd> + <kbd>t</kbd> |
 | Sublime Text  | <kbd>hyper</kbd> + <kbd>e</kbd> |
 | Zed           | <kbd>hyper</kbd> + <kbd>k</kbd> |
+| Zoom          | <kbd>hyper</kbd> + <kbd>u</kbd> |
 | Messages      | <kbd>hyper</kbd> + <kbd>a</kbd> |
 | Vivaldi       | <kbd>hyper</kbd> + <kbd>v</kbd> |
 | Obsidian      | <kbd>hyper</kbd> + <kbd>o</kbd> |

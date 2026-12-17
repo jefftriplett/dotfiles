@@ -186,6 +186,11 @@ function toggle_application(_app)
             mainwin:application():unhide()
             mainwin:focus()
         end
+    elseif isBundleID then
+        -- Running with no window (e.g. Zoom in the menu bar): reopen it.
+        hs.application.launchOrFocusByBundleID(_app)
+    else
+        hs.application.launchOrFocus(_app)
     end
 end
 
@@ -224,6 +229,10 @@ end)
 
 bindKey(hyper, 'K', "Toggle Zed", function()
     toggle_application('Zed')
+end)
+
+bindKey(hyper, 'U', "Toggle Zoom", function()
+    toggle_application('us.zoom.xos')
 end)
 
 bindKey(hyper, 'A', "Toggle Messages", function()
