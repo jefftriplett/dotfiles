@@ -23,6 +23,34 @@ Sign in as `jefftriplett` with the shared voxl password (the one in
 macOS Screen Sharing can't connect: wayvnc offers only encrypted logins
 (VeNCrypt with TLS, and RSA-AES), and Screen Sharing speaks neither.
 
+## In a browser
+
+The Vivaldi bookmark "beelink-minis-2026 vnc" (Home folder, default profile)
+opens the desktop in a tab with noVNC:
+
+```
+https://beelink-minis-2026.tail7129b.ts.net:6080/vnc.html?autoconnect=true&resize=scale&path=websockify%3Ftoken%3D<password>
+```
+
+The token is the shared voxl password, URL-encoded. websockify serves noVNC
+over HTTPS with the Tailscale certificate and connects only requests with that
+token, to a second wayvnc (`wayvnc-web`) that listens on `127.0.0.1:5901` with
+no login of its own. Only the Beelink itself can reach that port.
+
+noVNC can't log in to the TigerVNC wayvnc on port 5900. It doesn't speak
+wayvnc's RSA-AES, wayvnc offers plain VeNCrypt only without TLS, and choosing
+Apple's ARD login crashes wayvnc 0.10.2.
+
+| Service | What | Listens on |
+| ------- | ---- | ---------- |
+| `wayvnc` | TigerVNC, TLS login | tailnet `:5900` |
+| `wayvnc-web` | for noVNC, no login | `127.0.0.1:5901` |
+| `novnc` | websockify, noVNC files, token check | tailnet `:6080`, HTTPS |
+
+noVNC is the GitHub release in `~/.local/share/novnc`, and websockify comes
+from `uv tool install websockify`. The token is in
+`~/.config/wayvnc/novnc-tokens` as `<password>: 127.0.0.1:5901`.
+
 ## Setup on the Beelink
 
 ```shell
