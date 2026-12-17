@@ -143,7 +143,6 @@ Add `--read-only` to let someone watch without taking control.
 | mac-mini-pro-2023 | `100.99.130.28` | `https://mac-mini-pro-2023.tail7129b.ts.net:6901/` |
 | mac-studio-2023 | `100.112.23.33` | `https://mac-studio-2023.tail7129b.ts.net:6901/` |
 | mba-2025 | `100.81.174.37` | `https://mba-2025.tail7129b.ts.net:6901/` |
-| beelink-minis-2026 | `100.100.243.70` | `https://beelink-minis-2026.tail7129b.ts.net:6901/` |
 
 voxl answers only for IP addresses, `localhost`, and the names in
 `--allowed-hosts`. The start command allows the Mac's full tailnet name and its
@@ -250,20 +249,5 @@ hc run --on mac-mini-pro-2023 -- bash -lc 'cargo install voxl-server'
 hc run --on mba-2025 -- bash -lc 'cargo install voxl-server'
 ```
 
-## The Beelink (Linux)
-
-On Linux voxl streams only X11 displays, and the Beelink's Omarchy desktop is
-Wayland (Hyprland). So the Beelink serves a separate virtual desktop: Xvfb on
-`:1` at 1920x1080, with Openbox and an xterm. The Hyprland screen is not
-streamed.
-
-voxl is built with cargo from mise's Rust (`~/.cargo/bin/voxl`), after
-`pacman -S pkgconf clang x264 libyuv opus libpulse esbuild xorg-server-xvfb openbox xterm`.
-`~/.local/bin/voxl-desktop` starts Xvfb, Openbox, and the xterm, then voxl with
-the same password file and a Tailscale certificate in `~/.config/voxl/`. Start
-it from any Mac:
-
-```shell
-hc run --on beelink-minis-2026 --name voxl --bg --no-parent --outlive-parent -- \
-  bash -lc '~/.local/bin/voxl-desktop'
-```
+The Beelink runs Linux with a Wayland desktop, which voxl can't stream yet. It
+uses [wayvnc](wayvnc.md) instead.

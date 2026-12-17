@@ -33,6 +33,7 @@ The Reference section holds the full option lists for each tool.
 - [Starship][starship]: Minimal, blazing-fast, and customizable prompt for any shell
 - [ssh-clipboard](ssh-clipboard.md): One clipboard across the Macs, over ssh
 - [voxl](voxl.md): Low-latency desktop streaming to a browser, with agent endpoints
+- [wayvnc](wayvnc.md): VNC for the Beelink's Hyprland desktop, over the tailnet
 
 ### GUI
 

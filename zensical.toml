@@ -44,6 +44,7 @@ nav = [
     { "tmux" = "tmux.md" },
     { "UPS and Mac Studio Reboots" = "ups.md" },
     { "voxl" = "voxl.md" },
+    { "wayvnc" = "wayvnc.md" },
   ] },
 ]
 
