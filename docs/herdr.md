@@ -63,6 +63,11 @@ other two Macs and the Beelink (`beelink-minis-2026`, Omarchy Linux). The
 Beelink has its own `hc` in `~/.local/bin` and lingering turned on, so its
 terminals keep running after you log out.
 
+The Beelink has the three Macs too. It signs in with its own
+`~/.ssh/id_ed25519` key, which is in each Mac's `~/.ssh/authorized_keys`. Its
+`~/.ssh/config` sets the user per Mac, because the Studio's account name is
+`jeffreytriplett` and the others are `jefftriplett`.
+
 Each machine needs a `Host` entry in `~/.ssh/config`, before `Host *`, with
 `IdentityAgent none` and the local `~/.ssh/id_ed25519` key. Otherwise the
 1Password agent waits for an approval on the screen, and `hc` stalls.
