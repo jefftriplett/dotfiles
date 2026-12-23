@@ -4,7 +4,7 @@
 **Rex server**, which keeps the sessions alive, and the **Rex app**, which
 shows them. The `rex` CLI talks to the server: it opens sessions, tabs
 ("windows") and panes ("blocks"), runs commands, reads terminal output and
-controls the app. Rex is in beta; all three Macs run app `0.1.0-preview.37`.
+controls the app. All three Macs run Rex `1.0.1`.
 
 Rex's configuration file is `init.lua`, but none of the setup below lives in
 it. The theme, font and remote hosts are app settings, kept per Mac in the
@@ -36,39 +36,73 @@ not need its own Tailscale for this. The first time, the server signs in to
 Tailscale and then waits a few seconds for its HTTPS certificate;
 `rex server status` shows `https: pending` until the certificate is ready.
 
-| Mac | Rex host label | Address |
-| --- | -------------- | ------- |
-| mini | `mini` | `https://mac-mini-pro-2023-rex.tail7129b.ts.net` |
-| studio | `studio` | `https://rex-studio.tail7129b.ts.net` |
-| air | `mba` | `https://macbook-air-2025-rex.tail7129b.ts.net` |
+The three Macs serve over Tailscale. The Beelink is a Linux box with no app;
+its Rex server is reached over ssh, and Rex starts `~/.local/bin/rex` there.
 
-The air's Rex label is `mba`, not `air` as in the [Machine List](machines.md).
+| Machine | Rex host label | Address |
+| ------- | -------------- | ------- |
+| mini | `mini` | `https://mac-mini-pro-2023-rex.tail7129b.ts.net` |
+| studio | `studio` | `https://mac-studio-2023-rex.tail7129b.ts.net` |
+| air | `air` | `https://macbook-air-2025-rex.tail7129b.ts.net` |
+| beelink | `beelink-minis-2026` | `ssh://jefftriplett@beelink-minis-2026.tail7129b.ts.net` |
+
+The `-rex` names are Rex's own Tailscale devices, separate from the Macs'
+devices. They answer only HTTPS, not ssh, so never use `ssh://` with a `-rex`
+name. The Studio's used to be `rex-studio`; that name no longer exists.
 
 Each Mac is its own Rex "home", so each one keeps its own list of hosts. Every
-Mac lists the other two. There are two lists to keep up:
+Mac lists the other two Macs and the Beelink, and the Beelink lists the three
+Macs (its CLI is `~/.local/bin/rex`). There are two lists to keep up,
+and they are separate:
 
 - **`rex hosts`**, the CLI's list. It is what `rex -S <label>` uses.
-- **Settings > Remote Hosts** in the app. It decides which hosts' sessions the
-  app shows. The app has an **Add Remote Host…** command, but it opens a
-  dialog, so the CLI can't fill it in. Add each host there by hand.
+- **The app's server list** (**Settings > Remote Hosts**). It decides which
+  hosts' sessions the app shows, and the CLI does not change it. The app has
+  an **Add Remote Host…** command, but it opens a dialog, so the CLI can't
+  fill it in. Add or edit each host there by hand.
 
 ```shell
-rex hosts add studio https://rex-studio.tail7129b.ts.net
+rex hosts add studio https://mac-studio-2023-rex.tail7129b.ts.net
+rex hosts edit studio --endpoint https://mac-studio-2023-rex.tail7129b.ts.net
+rex hosts remove mba
 rex hosts check                 # every host and whether it answers
 rex -S studio session ls        # run any command on another Mac
 rex -S studio client ls         # which apps are connected to that Mac
 ```
 
 `rex -S <label> client ls` is the way to check the app's list from the
-outside. Each Mac's server should show the other two apps, connected
-`over tailscale`.
+outside. Each Mac's server should show all three apps: its own `over unix`,
+the other two `over tailscale`. The Beelink shows all three `over unix`,
+because they come in through ssh.
+
+To see the app's list on a Mac, decode `RexSync.servers` (JSON stored as
+data):
+
+```shell
+python3 -c 'import plistlib,json,os
+d = plistlib.load(open(os.path.expanduser("~/Library/Preferences/com.superlogical.rex.plist"), "rb"))
+for r in json.loads(d["RexSync.servers"])["records"]: print(r["name"], r["locators"])'
+```
+
+The app logs each failed connection with the address it tried:
+
+```shell
+log show --last 10m --predicate 'process == "Rex" AND eventMessage CONTAINS "connectionFailed"' --style compact
+```
 
 ### ssh addresses
 
-Rex can also reach a server over ssh (`ssh://mac-studio-2023`), and its docs
-recommend that. The `rex` CLI on the mini is too old for it: it reports
-`unsupported server endpoint scheme "ssh"`. The Tailscale addresses avoid the
-problem.
+An `ssh://` address needs the machine's real ssh name and a host key that
+`~/.ssh/known_hosts` knows **under that exact name**. A key saved only under
+the short name (`beelink-minis-2026`) does not count for the full tailnet
+name, and Rex reports `Host key verification failed`. Check that the key is
+the same as the one already saved, then add it under the full name:
+
+```shell
+ssh-keyscan -t ed25519 beelink-minis-2026.tail7129b.ts.net | ssh-keygen -lf -
+ssh-keygen -F beelink-minis-2026 -l      # the fingerprints must match
+ssh-keyscan -t ed25519 beelink-minis-2026.tail7129b.ts.net >> ~/.ssh/known_hosts
+```
 
 ## Theme and font
 
