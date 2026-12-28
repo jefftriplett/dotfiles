@@ -123,6 +123,14 @@ ln -sf $src/layouts/my-layout.json ~/.config/herdr-app/layouts/my-layout.json
 herdr-app do layout.switch '{"name":"my-layout"}'
 ```
 
+The Beelink has no clone of this repo, so its files are copies, not links:
+`~/bin/herdr-model-label`, `~/.claude/statusline-command.sh` (with
+`statusLine` in `~/.claude/settings.json`), `~/.codex/hooks.json` (with
+`hooks = true` under `[features]`), and the `my-status` mod. It keeps its
+`terminals-dracula` layout, with a 28px `status` block that shows
+`my-status` added at the bottom. Copy the files again after changing them
+here.
+
 ## Permissions
 
 macOS checks Herdr (`/Applications/Herdr.app`) when a tool in a Herdr terminal
