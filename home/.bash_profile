@@ -33,3 +33,7 @@ fi
 if command -v starship > /dev/null; then
     eval "$(starship init bash)"
 fi
+
+
+# Added by Antigravity CLI installer
+export PATH="${HOME}/.local/bin:${PATH}"

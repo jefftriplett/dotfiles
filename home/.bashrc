@@ -31,3 +31,7 @@ if [[ -r "$HOME/.openclaw/completions/openclaw.bash" ]]; then
     # shellcheck source=/dev/null
     source "$HOME/.openclaw/completions/openclaw.bash"
 fi
+
+
+# Added by Antigravity CLI installer
+export PATH="${HOME}/.local/bin:${PATH}"
