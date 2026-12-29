@@ -129,8 +129,14 @@ order applies only to this screen. The stored order of the spaces does not
 change, so `⇅` gives back the drag order, and `ctrl-1` to `ctrl-9` still use
 the stored order. Drag is off while a heading is sorted.
 
-Each Mac keeps its own sort order for each heading. The orders are in
-`shared("my-spaces.sort")`, which Herdr saves in
+The machine headings are in A–Z order under "This computer", which is always
+first. To change the order, right-click a machine heading and pick **Move up**
+or **Move down**. **Reset machines to A–Z** removes the custom order. A
+machine that is not in the custom order goes at the end, in A–Z order.
+
+Each Mac keeps its own sort order for each heading, and its own order of the
+machines. The orders are in
+`shared("my-spaces.sort")` and `shared("my-spaces.machine-order")`, which Herdr saves in
 `~/.config/herdr-app/shared.json`, so they stay after a restart of the app or
 the Mac.
 

@@ -8,7 +8,9 @@
 // on a heading to go to the next order, or right-click the heading to pick one.
 // The order is only on this screen: the stored order of the spaces does not
 // change, so Manual gives back the drag order. The choices persist in
-// shared("my-spaces.sort"). Kept in the dotfiles, linked into
+// shared("my-spaces.sort"). The machine headings are in A-Z order under
+// "This computer" until the heading menu moves one (Move up, Move down); that
+// order persists in shared("my-spaces.machine-order"). Kept in the dotfiles, linked into
 // ~/.config/herdr-app/mods/my-spaces.
 
 import { View, div, svg } from "gpui-kit";
@@ -100,6 +102,22 @@ const RANK = { blocked: 0, done: 1, working: 2, idle: 3 };
 const nameKey = (name) => name.toLowerCase().replace(/\d+/g, (n) => n.padStart(12, "0"));
 // When something in a space last changed state, or 0 when nothing did.
 const lastChange = (w) => Math.max(0, ...(w.tabs ?? []).map((c) => Math.max(c.changed_at ?? 0, c.working_since ?? 0)));
+
+// The other machines: the saved order first, then any new ones A-Z. With no
+// saved order, all A-Z.
+export function machineOrder(names, saved) {
+  const known = (Array.isArray(saved) ? saved : []).filter((n) => names.includes(n));
+  return [...known, ...names.filter((n) => !known.includes(n)).sort()];
+}
+
+// The order after moving `name` one place (by -1 up, +1 down), or null at an end.
+export function moveMachine(order, name, by) {
+  const i = order.indexOf(name), j = i + by;
+  if (i < 0 || j < 0 || j >= order.length) return null;
+  const out = [...order];
+  [out[i], out[j]] = [out[j], out[i]];
+  return out;
+}
 
 // Rows in a sort order. A worktree row stays under its main checkout: they
 // move as one, and the most recent or the most urgent of them counts. Ties
@@ -377,34 +395,56 @@ export default class Spaces extends View {
   }
 
   // The popup a right-click on a heading opens: pick its sort order.
-  sortMenu(m) {
-    openOverlay({ mod: "my-spaces", kind: "popup", width: 210, height: 150, props: { sortMenu: m ?? "" } });
+  // `order`: the other machines as the list shows them now, for Move up/down.
+  sortMenu(m, order) {
+    openOverlay({ mod: "my-spaces", kind: "popup", width: 210, height: 300, props: { sortMenu: m ?? "", order } });
+  }
+
+  // The heading menu's items: the sort orders, then (for another machine)
+  // its place among the machine headings.
+  sortItems() {
+    const m = props().sortMenu || null;
+    const order = props().order ?? [];
+    const current = this.sortOf(m);
+    const items = SORTS.map((mode) => ({ id: mode, label: SORT_NAME[mode], check: mode === current, act: () => this.setSort(m, mode) }));
+    if (!m) return items;
+    const save = (next) => next && setShared("my-spaces.machine-order", next);
+    const up = moveMachine(order, m, -1), down = moveMachine(order, m, 1);
+    const custom = Array.isArray(shared("my-spaces.machine-order"));
+    const place = [
+      ...(up ? [{ id: "up", label: "Move up", act: () => save(up) }] : []),
+      ...(down ? [{ id: "down", label: "Move down", act: () => save(down) }] : []),
+      ...(custom ? [{ id: "reset", label: "Reset machines to A\u2013Z", act: () => setShared("my-spaces.machine-order", null) }] : []),
+    ];
+    if (place.length) place[0].rule = true;
+    return [...items, ...place];
   }
 
   renderSortMenu() {
     const t = theme();
-    const m = props().sortMenu || null;
-    const current = this.sortOf(m);
+    const items = this.sortItems();
     const pick = (i) => {
-      this.setSort(m, SORTS[i]);
+      items[i]?.act();
       closeOverlay(props().overlay);
     };
     return v_flex().id("sort-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % SORTS.length;
-        else if (e.key === "up") this.at = (this.at + SORTS.length - 1) % SORTS.length;
+        if (e.key === "down") this.at = (this.at + 1) % items.length;
+        else if (e.key === "up") this.at = (this.at + items.length - 1) % items.length;
         else if (e.key === "enter") pick(this.at);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();
       })
-      .children(SORTS.map((mode, i) => h_flex().id(`sort-${mode}`).h(31).px(8).gap(9).rounded(7).items_center()
-        .text_color(t.foreground)
-        .when(i === this.at, (el) => el.bg(t.selected))
-        .hover((s) => s.bg(t.hover))
-        .on_click(() => pick(i))
-        .child(div().w(12).flex_none().text_color(t.accent).child(mode === current ? "\u2713" : ""))
-        .child(div().flex_1().truncate().child(SORT_NAME[mode]))));
+      .children(items.map((it, i) => v_flex()
+        .when(Boolean(it.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+        .child(h_flex().id(`sort-${it.id}`).h(31).px(8).gap(9).rounded(7).items_center()
+          .text_color(t.foreground)
+          .when(i === this.at, (el) => el.bg(t.selected))
+          .hover((s) => s.bg(t.hover))
+          .on_click(() => pick(i))
+          .child(div().w(12).flex_none().text_color(t.accent).child(it.check ? "\u2713" : ""))
+          .child(div().flex_1().truncate().child(it.label)))));
   }
 
   menu(w) {
@@ -465,7 +505,8 @@ export default class Spaces extends View {
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])];
+    const others = machineOrder(remote, shared("my-spaces.machine-order"));
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
@@ -478,7 +519,7 @@ export default class Spaces extends View {
       this.activeAt = sorted.findIndex(r => r.w.active);
       return sorted.map(draw);
     }
-    const machineNames = [null, ...remote];
+    const machineNames = [null, ...others];
     return machineNames.flatMap((m) => {
       const sort = this.sortOf(m);
       const mine = sortRows(rows.filter((r) => (r.w.machine ?? null) === m), sort);
@@ -493,7 +534,7 @@ export default class Spaces extends View {
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
-        .on_mouse_down("right", () => this.sortMenu(m))
+        .on_mouse_down("right", () => this.sortMenu(m, others))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
           folded ? this.folded.delete(m) : this.folded.add(m);
