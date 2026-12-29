@@ -110,17 +110,53 @@ are clones of the shipped `workspace-status` mod and `main` layout, because
 Herdr replaces edited shipped files. Both live in this repo under
 `home/.config/herdr-app/`.
 
+## Sorting the spaces
+
+The Spaces list in the sidebar is the `my-spaces` mod, a clone of the shipped
+`spaces` mod. Each machine heading has a sort control next to its `+`. A click
+moves to the next sort order. A right-click on the heading opens a menu, where
+you pick the order (a check mark shows the current one):
+
+| Control | Order |
+| ------- | ----- |
+| `⇅` | manual: drag a space to move it (the shipped behavior) |
+| `A–Z` | name, with no difference between upper and lower case, and `api2` before `api10` |
+| `Recent` | the space with the most recent change of agent state first |
+| `Status` | blocked, then done, working, and idle |
+
+A worktree space stays under its main checkout and moves with it. The sort
+order applies only to this screen. The stored order of the spaces does not
+change, so `⇅` gives back the drag order, and `ctrl-1` to `ctrl-9` still use
+the stored order. Drag is off while a heading is sorted.
+
+Each Mac keeps its own sort order for each heading. The orders are in
+`shared("my-spaces.sort")`, which Herdr saves in
+`~/.config/herdr-app/shared.json`, so they stay after a restart of the app or
+the Mac.
+
+## Linking the mods
+
 `~/.config/herdr-app` is a real directory that Herdr writes to, so homesick
-does not link it. Link the three files by hand on a new machine, then pick
+does not link it. Link the five files by hand on a new machine, then pick
 `my-layout` in the app:
 
 ```shell
 src=~/.homesick/repos/dotfiles/home/.config/herdr-app
-mkdir -p ~/.config/herdr-app/mods/my-status ~/.config/herdr-app/layouts
+mkdir -p ~/.config/herdr-app/mods/my-status ~/.config/herdr-app/mods/my-spaces ~/.config/herdr-app/layouts
 ln -sf $src/mods/my-status/main.js ~/.config/herdr-app/mods/my-status/main.js
 ln -sf $src/mods/my-status/mod.json ~/.config/herdr-app/mods/my-status/mod.json
+ln -sf $src/mods/my-spaces/main.js ~/.config/herdr-app/mods/my-spaces/main.js
+ln -sf $src/mods/my-spaces/mod.json ~/.config/herdr-app/mods/my-spaces/mod.json
 ln -sf $src/layouts/my-layout.json ~/.config/herdr-app/layouts/my-layout.json
 herdr-app do layout.switch '{"name":"my-layout"}'
+```
+
+Herdr reloads a mod when a file in its folder changes, but it looks at the
+link, not at the repo file. After an edit or a `git pull`, touch the link so
+Herdr loads the new code:
+
+```shell
+touch -h ~/.config/herdr-app/mods/my-spaces/main.js
 ```
 
 The Beelink has no clone of this repo, so its files are copies, not links:
@@ -130,6 +166,10 @@ The Beelink has no clone of this repo, so its files are copies, not links:
 `terminals-dracula` layout, with a 28px `status` block that shows
 `my-status` added at the bottom. Copy the files again after changing them
 here.
+
+The Beelink also has a copy of the `my-spaces` mod, but `terminals-dracula`
+has no Spaces list, so the sort orders show only if a layout there uses
+`my-spaces`.
 
 ## Permissions
 
