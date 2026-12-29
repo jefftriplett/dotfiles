@@ -10,7 +10,10 @@
 // change, so Manual gives back the drag order. The choices persist in
 // shared("my-spaces.sort"). The machine headings are in A-Z order under
 // "This computer" until the heading menu moves one (Move up, Move down); that
-// order persists in shared("my-spaces.machine-order"). Kept in the dotfiles, linked into
+// order persists in shared("my-spaces.machine-order"). A right-click on a space
+// can star its repo (or the space, when it is not in a repo): starred spaces go
+// first under their heading in every sort order, kept in
+// shared("my-spaces.favorites"). Kept in the dotfiles, linked into
 // ~/.config/herdr-app/mods/my-spaces.
 
 import { View, div, svg } from "gpui-kit";
@@ -119,16 +122,24 @@ export function moveMachine(order, name, by) {
   return out;
 }
 
-// Rows in a sort order. A worktree row stays under its main checkout: they
-// move as one, and the most recent or the most urgent of them counts. Ties
-// keep the manual order.
-export function sortRows(rows, mode) {
-  if (!SORTS.includes(mode) || mode === "manual") return rows;
+// What a star marks: the repo (every space of it, on every machine), else the space.
+export const favKey = (w, g) => (g?.name ? `repo:${g.name.toLowerCase()}` : `space:${w.id}`);
+
+// Rows in a sort order, starred ones first (`fav(row)`). A worktree row stays
+// under its main checkout: they move as one, and the most recent or the most
+// urgent of them counts. Ties keep the manual order.
+export function sortRows(rows, mode, fav = () => false) {
   const units = [];
   for (const r of rows) {
     if (r.tree && units.length) units[units.length - 1].push(r);
     else units.push([r]);
   }
+  const starred = units.filter((u) => fav(u[0])), rest = units.filter((u) => !fav(u[0]));
+  return [...sortUnits(starred, mode), ...sortUnits(rest, mode)].flat();
+}
+
+function sortUnits(units, mode) {
+  if (!SORTS.includes(mode) || mode === "manual") return units;
   const key = {
     name: (u) => nameKey(u[0].w.name),
     recent: (u) => -Math.max(...u.map((r) => lastChange(r.w))),
@@ -138,12 +149,18 @@ export function sortRows(rows, mode) {
   return units
     .map((u) => ({ u, k: key(u) }))
     .sort((a, b) => cmp(a.k, b.k) || a.u[0].i - b.u[0].i)
-    .flatMap((x) => x.u);
+    .map((x) => x.u);
 }
 
 export default class Spaces extends View {
   init(_props, cx) {
     // A copy opened as the sort popup of a heading draws only that menu.
+    if (typeof props()?.spaceMenu === "string") {
+      this.at = 0;
+      this.handle = cx.focus_handle();
+      this.handle.focus();
+      return;
+    }
     if (typeof props()?.sortMenu === "string") {
       this.at = Math.max(0, SORTS.indexOf(this.sortOf(props().sortMenu || null)));
       this.handle = cx.focus_handle();
@@ -420,9 +437,36 @@ export default class Spaces extends View {
     return [...items, ...place];
   }
 
+  isFav(r) {
+    return (shared("my-spaces.favorites") ?? []).includes(favKey(r.w, r.g));
+  }
+
+  toggleFav(key) {
+    const favs = shared("my-spaces.favorites") ?? [];
+    setShared("my-spaces.favorites", favs.includes(key) ? favs.filter((k) => k !== key) : [...favs, key]);
+  }
+
+  // The space menu: star or unstar, then the shipped menu's items for a space.
+  spaceItems() {
+    const p = props();
+    const starred = (shared("my-spaces.favorites") ?? []).includes(p.fav);
+    const what = p.repo ? `repo ${p.repo}` : "space";
+    const worktree = (action) => () => openOverlay({ mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: p.spaceMenu, action } });
+    return [
+      { id: "star", label: starred ? `Unstar ${what}` : `Star ${what}`, act: () => this.toggleFav(p.fav) },
+      { id: "rename", label: "Rename", rule: true, act: () => run("space.rename", { id: p.spaceMenu }) },
+      ...(p.git ? [
+        { id: "wt-new", label: "New worktree", act: worktree("new") },
+        { id: "wt-open", label: "Open worktree", act: worktree("open") },
+      ] : []),
+      ...(p.git === "linked" ? [{ id: "wt-remove", label: "Remove worktree", act: worktree("remove") }] : []),
+      { id: "close", label: "Close", rule: true, act: () => run("space.close", { id: p.spaceMenu }) },
+    ];
+  }
+
   renderSortMenu() {
     const t = theme();
-    const items = this.sortItems();
+    const items = typeof props()?.spaceMenu === "string" ? this.spaceItems() : this.sortItems();
     const pick = (i) => {
       items[i]?.act();
       closeOverlay(props().overlay);
@@ -447,9 +491,10 @@ export default class Spaces extends View {
           .child(div().flex_1().truncate().child(it.label)))));
   }
 
-  menu(w) {
-    // A popup is as tall as its items; height is only the most.
-    openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
+  // Our space menu (star, then the shipped items). A popup is as tall as its items; height is only the most.
+  menu(w, g) {
+    const git = g ? (g.linked ? "linked" : "main") : null;
+    openOverlay({ mod: "my-spaces", kind: "popup", width: 220, height: 280, props: { spaceMenu: w.id, fav: favKey(w, g), repo: g?.name ?? null, git } });
   }
 
   orderingDue(now) {
@@ -515,14 +560,14 @@ export default class Spaces extends View {
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
-      const sorted = sortRows(rows, this.sortOf(null));
+      const sorted = sortRows(rows, this.sortOf(null), (r) => this.isFav(r));
       this.activeAt = sorted.findIndex(r => r.w.active);
       return sorted.map(draw);
     }
     const machineNames = [null, ...others];
     return machineNames.flatMap((m) => {
       const sort = this.sortOf(m);
-      const mine = sortRows(rows.filter((r) => (r.w.machine ?? null) === m), sort);
+      const mine = sortRows(rows.filter((r) => (r.w.machine ?? null) === m), sort, (r) => this.isFav(r));
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       const connected = !m || machine?.state === "connected";
@@ -621,6 +666,7 @@ export default class Spaces extends View {
 
   row({ w, i, g, tree }, t) {
     const on = w.active;
+    const starred = this.isFav({ w, g });
     const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
@@ -643,13 +689,15 @@ export default class Spaces extends View {
       ))
       .on_mouse_down("left", () => {
         this.pressed = w.id;
+        this.pressedStar = starred;
         this.over = w.id;
       })
       .on_mouse_move((_e, cx) => {
         // A sorted list has no drag order: a press only selects.
         if (this.sortOf(w.machine) !== "manual") return;
         const source = spaces().find(s => s.id === this.pressed);
-        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
+        // A drag stays among the starred, or among the rest, of one machine.
+        const over = source && (source.machine ?? null) === (w.machine ?? null) && this.pressedStar === starred ? w.id : null;
         if (this.pressed !== null && this.over !== over) {
           this.over = over;
           cx.notify();
@@ -666,7 +714,7 @@ export default class Spaces extends View {
         } else if (from === w.id) run("space.select", { id: w.id });
         cx.notify();
       })
-      .on_mouse_down("right", () => this.menu(w))
+      .on_mouse_down("right", () => this.menu(w, g))
       .child(
         h_flex()
           .gap(9)
@@ -674,6 +722,7 @@ export default class Spaces extends View {
           .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(w.name))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(w.name))
+          .when(starred && !tree, el => el.child(div().flex_none().text_size(11).text_color(t.ansi3 ?? t.accent).child("\u2605")))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
@@ -695,7 +744,7 @@ export default class Spaces extends View {
   }
 
   render() {
-    if (typeof props()?.sortMenu === "string") return this.renderSortMenu();
+    if (typeof props()?.sortMenu === "string" || typeof props()?.spaceMenu === "string") return this.renderSortMenu();
     const t = theme();
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];

@@ -129,14 +129,23 @@ order applies only to this screen. The stored order of the spaces does not
 change, so `⇅` gives back the drag order, and `ctrl-1` to `ctrl-9` still use
 the stored order. Drag is off while a heading is sorted.
 
+A right-click on a space opens its menu, with **Star** at the top, then the
+usual items (Rename, the worktree items, Close). A star marks the repo of the
+space, so every space of that repo, on every machine, gets a ★. A space that is
+not in a git repo gets the star for itself. Starred spaces go first under their
+heading in every sort order, and each group keeps the selected order. In the
+manual order, a drag moves a space only among the starred spaces or only among
+the other spaces.
+
 The machine headings are in A–Z order under "This computer", which is always
 first. To change the order, right-click a machine heading and pick **Move up**
 or **Move down**. **Reset machines to A–Z** removes the custom order. A
 machine that is not in the custom order goes at the end, in A–Z order.
 
-Each Mac keeps its own sort order for each heading, and its own order of the
-machines. The orders are in
-`shared("my-spaces.sort")` and `shared("my-spaces.machine-order")`, which Herdr saves in
+Each Mac keeps its own sort order for each heading, its own order of the
+machines, and its own stars. The orders are in
+`shared("my-spaces.sort")`, `shared("my-spaces.machine-order")` and
+`shared("my-spaces.favorites")`, which Herdr saves in
 `~/.config/herdr-app/shared.json`, so they stay after a restart of the app or
 the Mac.
 
