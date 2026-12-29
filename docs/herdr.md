@@ -167,9 +167,10 @@ The Beelink has no clone of this repo, so its files are copies, not links:
 `my-status` added at the bottom. Copy the files again after changing them
 here.
 
-The Beelink also has a copy of the `my-spaces` mod, but `terminals-dracula`
-has no Spaces list, so the sort orders show only if a layout there uses
-`my-spaces`.
+The Beelink also has a copy of the `my-spaces` mod. Its `terminals-dracula`
+layout has a 240px `sidebar` block with `my-spaces` at the left, and the tab
+bar, the panes and `my-status` are in a `work` column at the right. The
+layout from before the sidebar is in `terminals-dracula.json.bak-2026-12-29`.
 
 ## Permissions
 
