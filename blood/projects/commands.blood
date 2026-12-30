@@ -915,8 +915,8 @@ priv fn cmd_sessions(machines: Vec<str>, attached: bool, names: bool, kill: Opti
 
 // -- create ----------------------------------------------------------------------------------
 
-/// The .envrc a new project gets: `layout uv`, plus `use tmux` unless the
-/// project opted out of a session.
+/// The .envrc a new project gets: `layout uv`, plus `use tmux` only when the
+/// project gets a session (--tmux, or tmux = true under [defaults]).
 priv fn envrc_contents(name: str, tmux: bool) -> str {
     if !tmux {
         return "layout uv\n"
