@@ -152,17 +152,18 @@ the Mac.
 ## Linking the mods
 
 `~/.config/herdr-app` is a real directory that Herdr writes to, so homesick
-does not link it. Link the five files by hand on a new machine, then pick
+does not link it. Link the six files by hand on a new machine, then pick
 `my-layout` in the app:
 
 ```shell
 src=~/.homesick/repos/dotfiles/home/.config/herdr-app
-mkdir -p ~/.config/herdr-app/mods/my-status ~/.config/herdr-app/mods/my-spaces ~/.config/herdr-app/layouts
+mkdir -p ~/.config/herdr-app/mods/my-status ~/.config/herdr-app/mods/my-spaces ~/.config/herdr-app/layouts ~/.config/herdr-app/themes
 ln -sf $src/mods/my-status/main.js ~/.config/herdr-app/mods/my-status/main.js
 ln -sf $src/mods/my-status/mod.json ~/.config/herdr-app/mods/my-status/mod.json
 ln -sf $src/mods/my-spaces/main.js ~/.config/herdr-app/mods/my-spaces/main.js
 ln -sf $src/mods/my-spaces/mod.json ~/.config/herdr-app/mods/my-spaces/mod.json
 ln -sf $src/layouts/my-layout.json ~/.config/herdr-app/layouts/my-layout.json
+ln -sf $src/themes/dracula.json ~/.config/herdr-app/themes/dracula.json
 herdr-app do layout.switch '{"name":"my-layout"}'
 ```
 
