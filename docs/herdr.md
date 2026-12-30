@@ -5,9 +5,7 @@ Herdr apps, **Herdr desktop** on the Macs and **Herdr mobile** on the phone.
 Both are built on **herdr-core**, a small server on each Mac, and its CLI is
 **`hc`**.
 
-The older `herdr` CLI is a separate product, Herdr TUI. It is no longer
-installed: it left the Brewfiles in `5e66a2f`. See [Herdr TUI](#herdr-tui-old)
-at the end of this page.
+The older `herdr` CLI, Herdr TUI, is not installed. Use `hc` and `herdr-app`.
 
 It replaces the [tmux](tmux.md) and [cmux](cmux.md) setups, which are
 deprecated.
@@ -20,27 +18,24 @@ deprecated.
 | herdr-core | the server that keeps the terminals alive | `~/.local/share/herdr-core/`, ships with the app |
 | `hc` | the herdr-core CLI: start, read, wait on, and talk to terminals | `~/.local/bin/hc` |
 | Herdr mobile | the phone app | iPhone, iPad, and Android |
-| Herdr TUI | the old terminal app, CLI `herdr` | removed |
 
 The app shows terminals and arranges them. The terminals themselves run in
-herdr-core, so they keep running when the window closes. Herdr TUI has its own
-server, and it does not share agents with herdr-core.
+herdr-core, so they keep running when the window closes.
 
-## hc vs. herdr
+## hc and herdr-app
 
-Use `hc` for terminals and machines, and `herdr-app` for the window. Commands
-that start with `herdr` are for Herdr TUI and do not reach herdr-core.
+Use `hc` for terminals and machines, and `herdr-app` for the window.
 
-| Task | Now | Herdr TUI (old) |
-| ---- | --- | --------------- |
-| Server state | `hc server status` | `herdr status` |
-| List terminals | `hc ls` | `herdr session list` |
-| Attach to a terminal | `hc attach <t>` | `herdr session attach <name>` |
-| Add another Mac | `hc machine add <ssh-name>` | `herdr machine add <ssh-name> --label <key>` |
-| List the Macs | `hc machine ls` | `herdr machine list` |
-| Run a command on another Mac | `hc exec --on <machine> <cmd>` | `herdr --machine <key> <command>` |
-| Update | `hc update` | `herdr update` |
-| Spaces in the window | `herdr-app ls` | |
+| Task | Command |
+| ---- | ------- |
+| Server state | `hc server status` |
+| List terminals | `hc ls` |
+| Attach to a terminal | `hc attach <t>` |
+| Add another Mac | `hc machine add <ssh-name>` |
+| List the Macs | `hc machine ls` |
+| Run a command on another Mac | `hc exec --on <machine> <cmd>` |
+| Update | `hc update` |
+| Spaces in the window | `herdr-app ls` |
 
 `hc --help` lists every command, and `herdr-app --skill` explains how an agent
 drives the window and where `hc` fits.
@@ -209,46 +204,5 @@ Moshi has a dedicated Herdr control mode (**Settings → Terminal → Herdr**,
 requires herdr 0.9+) that shows only the selected pane, without herdr's own
 sidebar and tabs. That mode was set up with Herdr TUI and has not been checked
 against herdr-core.
-
-## Herdr TUI (old)
-
-Herdr TUI is the original Herdr, a terminal app with its own server and the
-`herdr` CLI. It is no longer installed on the Macs. This section stays for
-reference.
-
-Its files are in `~/.config/herdr/`. The repo tracks only `config.toml`, which
-homesick links:
-
-```toml
-onboarding = false
-
-[theme]
-name = "dracula"
-auto_switch = false
-
-[ui.toast]
-delivery = "herdr"
-```
-
-After an edit, `herdr server reload-config` applied it to the running server.
-
-Ghostty binds `cmd+c` to copy at all times, because herdr owns the mouse and the
-default binding can send a bare `c` into the pane. See
-`home/.config/ghostty/config`.
-
-Its commands:
-
-```shell
-herdr                       # launch or attach to the persistent session
-herdr status                # show the client and the server
-herdr session list          # list the named sessions
-herdr session attach <name> # attach to a named session
-herdr server reload-config  # reload config.toml
-herdr update                # install the latest version
-herdr machine add mac-studio-2023 --label studio
-herdr --remote mac-studio-2023 --session default
-```
-
-The installer is `curl -fsSL https://herdr.dev/install.sh | sh`.
 
 [herdr]: https://herdr.dev

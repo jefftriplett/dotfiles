@@ -63,7 +63,7 @@ resolve.
 2. Run `hc exec --on mac-studio-2023 <cmd>` to run one command on the studio.
 3. Run `hc run --on mac-studio-2023 <cmd>` to start a terminal there.
 
-Use `hc`, not the old `herdr` CLI. See [hc vs. herdr](herdr.md#hc-vs-herdr).
+Use `hc`, not the old `herdr` CLI. See [hc and herdr-app](herdr.md#hc-and-herdr-app).
 
 See [herdr](herdr.md#machine-to-machine).
 
