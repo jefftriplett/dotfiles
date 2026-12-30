@@ -64,8 +64,8 @@ The Beelink has the three Macs too. It signs in with its own
 `jeffreytriplett` and the others are `jefftriplett`.
 
 Each machine needs a `Host` entry in `~/.ssh/config`, before `Host *`, with
-`IdentityAgent none` and the local `~/.ssh/id_ed25519` key. Otherwise the
-1Password agent waits for an approval on the screen, and `hc` stalls.
+`IdentityAgent none` and the local key (see [SSH keys](ssh-keys.md)). Otherwise
+the 1Password agent waits for an approval on the screen, and `hc` stalls.
 
 To work on another Mac:
 

@@ -32,6 +32,7 @@ The Reference section holds the full option lists for each tool.
 - [Moshi](moshi.md): Remote approval daemon for AI agent hooks
 - [Starship][starship]: Minimal, blazing-fast, and customizable prompt for any shell
 - [ssh-clipboard](ssh-clipboard.md): One clipboard across the Macs, over ssh
+- [SSH Keys](ssh-keys.md): One P-384 key per Mac, and how to add or replace one
 - [voxl](voxl.md): Low-latency desktop streaming to a browser, with agent endpoints
 - [wayvnc](wayvnc.md): VNC for the Beelink's Hyprland desktop, over the tailnet
 

@@ -40,6 +40,7 @@ nav = [
     { "Rex" = "rex.md" },
     { "Blood Tools" = "blood-tools.md" },
     { "ssh-clipboard" = "ssh-clipboard.md" },
+    { "SSH Keys" = "ssh-keys.md" },
     { "Stream Deck" = "stream-deck.md" },
     { "tmux" = "tmux.md" },
     { "UPS and Mac Studio Reboots" = "ups.md" },

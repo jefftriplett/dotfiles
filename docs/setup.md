@@ -98,7 +98,8 @@ ssh -o BatchMode=yes mac-studio-2023 hostname
 ```
 
 If a name does not resolve, add a `Host` entry in `~/.ssh/config`. Key-based
-auth is required. The scripts never type a password.
+auth is required. The scripts never type a password. See [SSH keys](ssh-keys.md) to
+create the key for a new Mac.
 
 ## 6. Register the machine
 
