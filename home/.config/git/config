@@ -30,6 +30,10 @@
     rebase = true
 	# pager = git-split-diffs --color | less -RFX
     pager = delta
+    # Syncthing syncs .git between Macs; ignore metadata that differs per Mac
+    # so `git status` does not rewrite the index and cause sync conflicts.
+    checkStat = minimal
+    trustctime = false
 
 [delta]
     navigate = true  # use n and N to move between diff sections
