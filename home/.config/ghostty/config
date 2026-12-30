@@ -8,10 +8,11 @@ font-family = Hack Nerd Font Mono
 font-feature=-liga
 font-size = 24
 # font-thicken = true
-# Always consume cmd+c as copy so it never leaks a bare "c" into the pane when
-# there's no selection (Ghostty's default binding is performable and passes the
-# key through in that case, which bites inside herdr where herdr owns the mouse).
-# copy-on-select already handles the actual copying, so this is mostly a guard.
+# Always consume cmd+c as copy so it never sends a bare "c" to the program when
+# nothing is selected. Ghostty's default binding is performable: with no
+# selection it passes the key through. That happens most in full-screen programs
+# that capture the mouse, where a click-drag does not make a Ghostty selection.
+# copy-on-select already does the copying, so this binding is a guard.
 keybind = cmd+c=copy_to_clipboard
 keybind = cmd+left=previous_tab
 keybind = cmd+right=next_tab
