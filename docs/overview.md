@@ -67,7 +67,7 @@ flowchart TD
 | Python interpreters and CLI tools | [uv](https://docs.astral.sh/uv/) | `home/.justfiles/python.justfile`; `uv python install --default` owns `python` on the PATH |
 | Per-directory environment | [direnv](https://direnv.net/) | `home/.config/direnv/direnvrc` defines `layout uv` and `use tmux` |
 | Prompt | [Starship](https://starship.rs/) | `home/.config/starship.toml` |
-| Terminal sessions and workspaces | [herdr](herdr.md) | Herdr desktop and Herdr mobile on herdr-core; `hc` CLI; app mods in `home/.config/herdr-app/`; other Macs saved with `hc machine add` |
+| Terminal sessions and workspaces | [herdr](herdr.md) | Herdr desktop and Herdr mobile on herdr-core; `hc` CLI; app mods in `herdr-app/`; other Macs saved with `hc machine add` |
 | Clipboard across the Macs | [ssh-clipboard](ssh-clipboard.md) | `home/.justfiles/ssh-clipboard.justfile`; peers in `~/.config/ssh-clipboard/config.json` per Mac |
 | Where projects live | the project registry | `~/Projects/projects.toml`, edited by the Blood `projects`; opened by `workon` and `mkproject` in `home/.bashrc.d/61-workon.bash` |
 | Compiled tools | [Blood](blood-tools.md) | one Blood package each under `blood/`: `projects` and `homesick-new`; `just blood-install` builds them into `~/.local/bin` |

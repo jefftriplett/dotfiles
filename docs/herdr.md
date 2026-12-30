@@ -108,7 +108,7 @@ terminal (`hc label`), and a clone of the footer mod reads that label.
 The footer is the `my-status` mod, used by the `my-layout` layout. These
 are clones of the shipped `workspace-status` mod and `main` layout, because
 Herdr replaces edited shipped files. Both live in this repo under
-`home/.config/herdr-app/`.
+`herdr-app/`.
 
 ## Sorting the spaces
 
@@ -151,12 +151,15 @@ the Mac.
 
 ## Linking the mods
 
-`~/.config/herdr-app` is a real directory that Herdr writes to, so homesick
-does not link it. Link the six files by hand on a new machine, then pick
-`my-layout` in the app:
+`~/.config/herdr-app` is a real directory that Herdr writes to. The files
+for it live in `herdr-app/` at the top of the repo, outside `home/`, so
+homesick never links them. If the folder were under `home/.config/`, homesick
+would link the whole of `~/.config/herdr-app` into the repo, and Herdr would
+then write its own files into the repo. Link the six files by hand on a new
+machine, then pick `my-layout` in the app:
 
 ```shell
-src=~/.homesick/repos/dotfiles/home/.config/herdr-app
+src=~/.homesick/repos/dotfiles/herdr-app
 mkdir -p ~/.config/herdr-app/mods/my-status ~/.config/herdr-app/mods/my-spaces ~/.config/herdr-app/layouts ~/.config/herdr-app/themes
 ln -sf $src/mods/my-status/main.js ~/.config/herdr-app/mods/my-status/main.js
 ln -sf $src/mods/my-status/mod.json ~/.config/herdr-app/mods/my-status/mod.json

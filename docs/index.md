@@ -70,7 +70,7 @@ is set inside each app.
 | [Alfred](https://draculatheme.com/alfred) | Theme imported into Alfred preferences |
 | [cmux](https://cmuxthemes.com/themes/dracula/) | Inherits `theme = dracula` from the Ghostty config; `cmux themes list` should name that file as its source |
 | [Ghostty](https://draculatheme.com/ghostty) | `home/.config/ghostty/config` and the `dracula` palette file next to it |
-| Herdr | `home/.config/herdr-app/themes/dracula.json`, linked into `~/.config/herdr-app/themes/` (see [Linking the mods](herdr.md#linking-the-mods)); `"theme": "dracula"` in `~/.config/herdr-app/settings.json` on each Mac |
+| Herdr | `herdr-app/themes/dracula.json`, linked into `~/.config/herdr-app/themes/` (see [Linking the mods](herdr.md#linking-the-mods)); `"theme": "dracula"` in `~/.config/herdr-app/settings.json` on each Mac |
 | [Obsidian](https://draculatheme.com/obsidian) | Set per vault in the appearance settings |
 | [Rex](rex.md#theme-and-font) | Imported from Ghostty's `Dracula` theme file, set by hand on each Mac |
 | [Slack](https://draculatheme.com/slack) | Set in the app |
