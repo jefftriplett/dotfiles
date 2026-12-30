@@ -276,8 +276,6 @@ brew "redis"
 brew "rename"
 # Edit files from an SSH session in TextMate
 brew "rmate"
-# Safe, concurrent, practical language
-brew "rust"
 # Security health metrics for Open Source
 brew "scorecard"
 # Display and control your Android device
