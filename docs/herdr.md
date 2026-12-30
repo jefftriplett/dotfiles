@@ -196,13 +196,27 @@ restart.
 
 ## Moshi
 
-[Moshi](moshi.md) works with herdr. `moshi-hook context` finds the herdr
-session of the caller, so an agent in a herdr pane reports the correct
-session to Moshi.
+[Moshi](moshi.md) reaches herdr-core only through moshi-hook. herdr-core's own
+`hc attach` shows one terminal, so Moshi cannot attach to it directly. On each
+Mac, `moshi-hook context` in a Herdr terminal reports `"kind": "hc"`, and
+`moshi-hook doctor` lists `hc` under Multiplexers.
 
-Moshi has a dedicated Herdr control mode (**Settings → Terminal → Herdr**,
-requires herdr 0.9+) that shows only the selected pane, without herdr's own
-sidebar and tabs. That mode was set up with Herdr TUI and has not been checked
-against herdr-core.
+In Moshi, the session picker lists the Herdr spaces. While the Herdr window is
+open, the Moshi view follows the terminal selected in the window. While the
+window is closed, it follows the terminal selected in Moshi's sidebar.
+
+| Feature | moshi-hook | Moshi on iOS |
+| ------- | ---------- | ------------ |
+| Spaces and the terminal view | 0.4.45 | 4.2.5 |
+| Spaces while the Herdr window is closed | 0.4.46 | 4.2.5 |
+| Named cores | 0.4.47 | 4.3.0 |
+| New worktree from a space | 0.4.60 | current |
+
+The three Macs run moshi-hook 0.4.93. Source:
+[Moshi: Herdr Core](https://getmoshi.app/docs/herdr-core).
+
+The **Settings → Terminal → Herdr** control mode in Moshi is for Herdr TUI. It
+runs the `herdr` CLI over SSH, and `herdr` is not installed, so the mode does
+nothing here.
 
 [herdr]: https://herdr.dev
