@@ -1,0 +1,7 @@
+Package {
+    name: "homesick_new"
+    version: "0.1.0"
+    entry: "homesick_new.main"
+    caps: [.Env, .Fs, .Process, .Stdio, .Tty]
+    deps: [Dep { name: "toml", source: .Blood }]
+}

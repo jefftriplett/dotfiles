@@ -7,7 +7,7 @@ process, not the CLI flags — see `workon --help` for those.
 ## Where the logic lives
 
 `workon` and `mkproject` are shell functions in `home/.bashrc.d/61-workon.bash`,
-but they make no decisions. Each is four lines: run the Rust `projects` binary
+but they make no decisions. Each is four lines: run the Blood `projects` binary
 (`projects workon` or `projects mkproject`), and `eval` the shell code it
 prints.
 

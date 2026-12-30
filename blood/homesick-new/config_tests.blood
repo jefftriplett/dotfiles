@@ -1,0 +1,103 @@
+/// Config resolution: precedence, the config file, and .homesick_subdir.
+namespace homesick_new
+
+test "expand handles the tilde" {
+    provide { std.sys.Host } {
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", "/h")
+            assert expand("~") == "/h"
+            assert expand("~/x") == "/h/x"
+            assert expand("/abs") == "/abs"
+            std.sys.Env.Test.set("HOME", "")
+            assert home_dir() == "/"
+        }
+    }
+}
+
+test "config file path follows HOMESICK_CONFIG then XDG" {
+    provide { std.sys.Host } {
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", "/h")
+            assert config_file_path() == "/h/.config/homesick/config.toml"
+            std.sys.Env.Test.set("XDG_CONFIG_HOME", "/x")
+            assert config_file_path() == "/x/homesick/config.toml"
+            std.sys.Env.Test.set("HOMESICK_CONFIG", "~/c.toml")
+            assert config_file_path() == "/h/c.toml"
+        }
+    }
+}
+
+test "settings are read and checked" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-settings")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = pjoin(tmp.path(), "config.toml")
+        std.sys.write_text(path, "dir = \"~/src/dots\"\nhome_subdir = \".\"\nignore = [\"a\", \"b\"]\n")?
+        let s = read_settings(path)?
+        assert s.dir == .Some("~/src/dots")
+        assert s.home_subdir == .Some(".")
+        assert s.target.is_none()
+        assert s.ignore == .Some(["a", "b"])
+
+        std.sys.write_text(path, "dir = 3\n")?
+        let bad = try read_settings(path)
+        assert bad is .Err(Fail { msg }) && msg == "$path: `dir` must be a string"
+    }
+}
+
+test "bad settings name the key" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-bad")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = pjoin(tmp.path(), "config.toml")
+        std.sys.write_text(path, "ignore = [1]\n")?
+        let r = try read_settings(path)
+        assert r is .Err(Fail { msg }) && msg == "$path: `ignore` must hold strings"
+    }
+}
+
+test "dir precedence and a root mirror" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-resolve")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let repo = pjoin(root, "repo")
+        std.sys.Fs.make_dir_all(pjoin(repo, "home"))?
+        let cfg = pjoin(root, "config.toml")
+        std.sys.write_text(cfg, "dir = \"$repo\"\nhome_subdir = \".\"\ntarget = \"$root\"\n")?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("HOME", root)
+            std.sys.Env.Test.set("HOMESICK_CONFIG", cfg)
+            let c = resolve_config(.None, .None)?
+            assert c.dir == repo
+            assert c.dir_source == cfg
+            assert c.home == repo
+            assert c.target == root
+            assert c.ignore == [".DS_Store", ".git", ".homesick_subdir"]
+            assert c.config_file_exists
+
+            std.sys.Env.Test.set("HOMESICK_REPO", "/elsewhere")
+            assert resolve_config(.None, .None)?.dir_source == "$$HOMESICK_REPO"
+            std.sys.Env.Test.set("HOMESICK_DIR", "/other")
+            let d = resolve_config(.None, .None)?
+            assert d.dir == "/other"
+            assert d.dir_source == "$$HOMESICK_DIR"
+            let e = resolve_config(.Some(repo), .Some("~"))?
+            assert e.dir_source == "--dir"
+            assert e.target == root
+        }
+    }
+}
+
+test "subdirs skip blanks and comments" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-subdirs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        std.sys.write_text(pjoin(root, ".homesick_subdir"), "  .config/ \n\n# no\nLibrary/Application Support//\n")?
+        let c = Config { dir: root.clone(), dir_source: "t", home: root.clone(), target: root.clone(), ignore: [], config_file: "", config_file_exists: false }
+        assert c.subdirs() == [".config", "Library/Application Support"]
+        assert trim_end_slashes("a//") == "a"
+        assert trim_end_slashes("//") == ""
+    }
+}

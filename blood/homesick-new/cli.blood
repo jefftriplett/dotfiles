@@ -1,0 +1,477 @@
+/// The command line, parsed by hand to match what clap gave the Rust tool:
+/// global options before or after the subcommand, short clusters, `--`,
+/// aliases, and clap's help and error text.
+namespace homesick_new
+
+pub const VERSION: str = "0.1.0"
+
+pub struct Global {
+    dir: Option<str> = .None,
+    target: Option<str> = .None,
+    force: bool = false,
+    skip: bool = false,
+    pretend: bool = false,
+    quiet: bool = false,
+}
+
+pub struct Parsed {
+    global: Global,
+    /// The canonical subcommand name, such as `link` or `show_path`.
+    cmd: str,
+    /// Its positional arguments, in order.
+    args: Vec<str>,
+}
+
+pub enum Outcome {
+    Run { parsed: Parsed },
+    /// Text to print and the exit code: help and version go to stdout with 0,
+    /// usage errors to stderr with 2.
+    Print { text: str, code: u8, to_err: bool },
+}
+
+pub const ABOUT: str = "Symlink a dotfiles repo into $$HOME (homesick, without castles)"
+
+pub const OPTIONS: str = """
+Options:
+  -d, --dir <PATH>     Dotfiles repo [env: HOMESICK_DIR, HOMESICK_REPO; config: dir]
+      --target <PATH>  Where links are created [default: $$HOME; config: target]
+  -f, --force          Overwrite files that already exist
+  -s, --skip           Skip files that already exist
+  -n, --dry-run        Show what would change without changing anything [aliases: -p, --pretend]
+  -q, --quiet          Suppress status output
+  -h, --help           Print help
+"""
+
+pub fn root_help() -> str {
+    """
+$ABOUT
+
+Usage: homesick-new [OPTIONS] <COMMAND>
+
+Commands:
+  link       Symlink every dotfile into $$HOME [alias: symlink]
+  unlink     Remove the symlinks `link` created
+  track      Move a file from $$HOME into the repo and link it back
+  status     Show the git status of the repo
+  diff       Show the git diff of uncommitted changes
+  pull       git pull, then update submodules
+  push       git push
+  commit     Commit every change (opens $$EDITOR without a message)
+  clone      Clone a dotfiles repo to the configured location
+  cd         Open a new shell in the repo
+  open       Open $$EDITOR in the repo
+  exec       Run a shell command in the repo
+  show_path  Print the repo path [alias: show-path]
+  config     Show where the repo, mirror, and target resolved from
+  help       Print this message or the help of the given subcommand(s)
+
+$OPTIONS
+  -V, --version        Print version
+
+"""
+}
+
+/// The canonical name for a subcommand or alias, or `""`.
+pub fn canonical_cmd(name: str) -> str {
+    match name {
+        "link" | "symlink" => "link",
+        "unlink" => "unlink",
+        "track" => "track",
+        "status" => "status",
+        "diff" => "diff",
+        "pull" => "pull",
+        "push" => "push",
+        "commit" => "commit",
+        "clone" => "clone",
+        "cd" => "cd",
+        "open" => "open",
+        "exec" => "exec",
+        "show_path" | "show-path" => "show_path",
+        "config" => "config",
+        "help" => "help",
+        _ => "",
+    }
+}
+
+pub fn cmd_about(cmd: str) -> str {
+    match cmd {
+        "link" => "Symlink every dotfile into $$HOME",
+        "unlink" => "Remove the symlinks `link` created",
+        "track" => "Move a file from $$HOME into the repo and link it back",
+        "status" => "Show the git status of the repo",
+        "diff" => "Show the git diff of uncommitted changes",
+        "pull" => "git pull, then update submodules",
+        "push" => "git push",
+        "commit" => "Commit every change (opens $$EDITOR without a message)",
+        "clone" => "Clone a dotfiles repo to the configured location",
+        "cd" => "Open a new shell in the repo",
+        "open" => "Open $$EDITOR in the repo",
+        "exec" => "Run a shell command in the repo",
+        "show_path" => "Print the repo path",
+        "config" => "Show where the repo, mirror, and target resolved from",
+        _ => "Print this message or the help of the given subcommand(s)",
+    }
+}
+
+/// The visible arguments of a subcommand, as clap writes them in a usage line.
+pub fn cmd_args(cmd: str) -> str {
+    match cmd {
+        "track" => " <FILE>",
+        "commit" => " [MESSAGE]",
+        "clone" => " <URI>",
+        "exec" => " <COMMAND>...",
+        _ => "",
+    }
+}
+
+/// The required arguments only, for clap's "not provided" and conflict usage.
+pub fn cmd_required(cmd: str) -> str {
+    match cmd {
+        "track" => " <FILE>",
+        "clone" => " <URI>",
+        "exec" => " <COMMAND>...",
+        _ => "",
+    }
+}
+
+/// How many positionals a subcommand takes, counting the hidden castle.
+pub fn cmd_max_args(cmd: str) -> u64 {
+    match cmd {
+        "link" | "unlink" | "commit" | "clone" => 1,
+        "track" => 2,
+        "exec" => std.u64.MAX,
+        _ => 0,
+    }
+}
+
+pub fn cmd_usage(cmd: str) -> str {
+    if cmd.is_empty() {
+        "homesick-new [OPTIONS] <COMMAND>"
+    } else {
+        "homesick-new $cmd [OPTIONS]${cmd_args(cmd)}"
+    }
+}
+
+pub fn cmd_help(cmd: str) -> str {
+    if cmd.is_empty() {
+        return root_help()
+    }
+    if cmd == "help" {
+        return """
+Print this message or the help of the given subcommand(s)
+
+Usage: homesick-new help [COMMAND]...
+
+Arguments:
+  [COMMAND]...  Print help for the subcommand(s)
+
+"""
+    }
+    let args = match cmd {
+        "track" => "Arguments:\n  <FILE>  File or directory under $$HOME\n\n",
+        "commit" => "Arguments:\n  [MESSAGE]  \n\n",
+        "clone" => "Arguments:\n  <URI>  \n\n",
+        "exec" => "Arguments:\n  <COMMAND>...  \n\n",
+        _ => "",
+    }
+    "${cmd_about(cmd)}\n\nUsage: ${cmd_usage(cmd)}\n\n$args$OPTIONS\n"
+}
+
+pub fn usage_error(msg: str, tip: str, usage: str) -> Outcome {
+    let text = "error: $msg\n\n"
+    if !tip.is_empty() {
+        text.push("  tip: $tip\n\n")
+    }
+    if !usage.is_empty() {
+        text.push("Usage: $usage\n\n")
+    }
+    text.push("For more information, try '--help'.\n")
+    Outcome.Print { text, code: 2, to_err: true }
+}
+
+pub fn value_required(flag: str) -> Outcome {
+    usage_error("a value is required for '$flag <PATH>' but none was supplied", "", "")
+}
+
+/// clap's "unexpected argument" for an option it does not know here.
+pub fn unknown_option(cmd: str, shown: str) -> Outcome {
+    let tip = if !cmd.is_empty() && cmd_max_args(cmd) > 0 { "to pass '$shown' as a value, use '-- $shown'" } else { "" }
+    usage_error("unexpected argument '$shown' found", tip, cmd_usage(cmd))
+}
+
+/// Usage line clap prints for an error tied to one flag.
+pub fn flag_usage(cmd: str, flag: str) -> str {
+    if cmd.is_empty() {
+        "homesick-new $flag <COMMAND>"
+    } else {
+        "homesick-new $cmd $flag${cmd_required(cmd)}"
+    }
+}
+
+/// Tracks `--force` and `--skip` per context: clap only reports the
+/// conflict when both appear on the same side of the subcommand.
+pub struct Seen { first: str = "", second: str = "" }
+
+pub fn Seen.add(mut s: Seen, flag: str) {
+    if s.first.is_empty() {
+        s.first = flag.clone()
+    } else if s.first != flag && s.second.is_empty() {
+        s.second = flag.clone()
+    }
+}
+
+pub struct Parser {
+    global: Global = Global {},
+    cmd: str = "",
+    args: Vec<str> = [],
+    help_target: Option<str> = .None,
+    in_help: bool = false,
+    after_dashes: bool = false,
+    trailing: bool = false,
+    root_seen: Seen = Seen {},
+    sub_seen: Seen = Seen {},
+    root_ids: Vec<str> = [],
+    sub_ids: Vec<str> = [],
+}
+
+/// How clap names an option in its errors.
+pub fn flag_display(id: str) -> str {
+    match id {
+        "dir" => "--dir <PATH>",
+        "target" => "--target <PATH>",
+        "pretend" => "--dry-run",
+        _ => "--$id",
+    }
+}
+
+/// clap refuses an option given twice on the same side of the subcommand.
+pub fn Parser.mark(mut p: Parser, id: str) -> Option<Outcome> {
+    let dup = if p.cmd.is_empty() { p.root_ids.contains(id) } else { p.sub_ids.contains(id) }
+    if dup {
+        return .Some(usage_error("the argument '${flag_display(id)}' cannot be used multiple times", "", cmd_usage(p.cmd)))
+    }
+    if p.cmd.is_empty() { p.root_ids.push(id.clone()) } else { p.sub_ids.push(id.clone()) }
+    .None
+}
+
+/// Record a boolean flag; `.Some(outcome)` stops parsing.
+pub fn Parser.flag(mut p: Parser, name: str) -> Option<Outcome> {
+    if name != "help" && name != "version" {
+        if p.mark(name) is .Some(o) { return .Some(o) }
+    }
+    match name {
+        "force" => {
+            p.global.force = true
+            if p.cmd.is_empty() { p.root_seen.add("--force") } else { p.sub_seen.add("--force") }
+        },
+        "skip" => {
+            p.global.skip = true
+            if p.cmd.is_empty() { p.root_seen.add("--skip") } else { p.sub_seen.add("--skip") }
+        },
+        "pretend" => p.global.pretend = true,
+        "quiet" => p.global.quiet = true,
+        "help" => return .Some(Outcome.Print { text: cmd_help(p.cmd), code: 0, to_err: false }),
+        _ => return .Some(Outcome.Print { text: "homesick-new $VERSION\n", code: 0, to_err: false }),
+    }
+    .None
+}
+
+/// A positional token: the subcommand at the root, else one of its arguments.
+pub fn Parser.positional(mut p: Parser, tok: str) -> Option<Outcome> {
+    if p.in_help {
+        if p.help_target is .None {
+            let name = canonical_cmd(tok)
+            if name.is_empty() {
+                return .Some(usage_error("unrecognized subcommand '$tok'", "", cmd_usage("")))
+            }
+            p.help_target = .Some(name)
+        }
+        return .None
+    }
+    if p.cmd.is_empty() {
+        if p.after_dashes {
+            let tip = if !canonical_cmd(tok).is_empty() { "subcommand '$tok' exists; to use it, remove the '--' before it" } else { "" }
+            return .Some(usage_error("unexpected argument '$tok' found", tip, cmd_usage("")))
+        }
+        let name = canonical_cmd(tok)
+        if name.is_empty() {
+            return .Some(usage_error("unrecognized subcommand '$tok'", "", cmd_usage("")))
+        }
+        if name == "help" {
+            p.in_help = true
+        }
+        p.cmd = name
+        return .None
+    }
+    if p.args.len() >= cmd_max_args(p.cmd) {
+        return .Some(usage_error("unexpected argument '$tok' found", "", cmd_usage(p.cmd)))
+    }
+    p.args.push(tok.clone())
+    if p.cmd == "exec" {
+        p.trailing = true
+    }
+    .None
+}
+
+pub fn long_name(name: str) -> str {
+    match name {
+        "dir" => "dir",
+        "target" => "target",
+        "force" => "force",
+        "skip" => "skip",
+        "dry-run" | "pretend" => "pretend",
+        "quiet" => "quiet",
+        "help" => "help",
+        "version" => "version",
+        _ => "",
+    }
+}
+
+pub fn short_name(c: str) -> str {
+    match c {
+        "d" => "dir",
+        "f" => "force",
+        "s" => "skip",
+        "n" | "p" => "pretend",
+        "q" => "quiet",
+        "h" => "help",
+        "V" => "version",
+        _ => "",
+    }
+}
+
+/// Whether `tok` could be the value of `-d`/`--dir`: clap refuses a value
+/// that looks like a flag.
+pub fn takes_value(tok: Option<str>) -> bool {
+    if tok is .Some(t) {
+        return !(t.starts_with("-") && t.len() > 1)
+    }
+    false
+}
+
+pub fn Parser.set_value(mut p: Parser, name: str, value: str) -> Option<Outcome> {
+    if p.mark(name) is .Some(o) { return .Some(o) }
+    if name == "dir" {
+        p.global.dir = .Some(value.clone())
+    } else {
+        p.global.target = .Some(value.clone())
+    }
+    .None
+}
+
+pub fn parse(argv: Vec<str>) -> Outcome {
+    let p = Parser {}
+    let n = argv.len()
+    let stop: Option<Outcome> = loop (i: u64 = 0) {
+        if i >= n { break .None }
+        let tok = argv[i].clone()
+        if p.trailing || p.after_dashes {
+            if p.trailing {
+                p.args.push(tok)
+                continue(i + 1)
+            }
+            if p.positional(tok) is .Some(o) { break .Some(o) }
+            continue(i + 1)
+        }
+        if tok == "--" {
+            p.after_dashes = true
+            continue(i + 1)
+        }
+        if tok.starts_with("--") {
+            let body = tok[2..tok.len()].clone()
+            let eq = body.find("=") ?? std.u64.MAX
+            let raw_name = if eq == std.u64.MAX { body.clone() } else { body[0..eq].clone() }
+            let name = long_name(raw_name)
+            let version_here = name == "version" && p.cmd.is_empty() && !p.in_help
+            if name.is_empty() || (name == "version" && !version_here) {
+                if p.cmd == "exec" && p.args.is_empty() {
+                    if p.positional(tok) is .Some(o) { break .Some(o) }
+                    continue(i + 1)
+                }
+                let shown = if eq == std.u64.MAX { tok.clone() } else { "--$raw_name" }
+                break .Some(unknown_option(p.cmd, shown))
+            }
+            if name == "dir" || name == "target" {
+                if eq != std.u64.MAX {
+                    if p.set_value(name, body[(eq + 1)..body.len()].clone()) is .Some(o) { break .Some(o) }
+                    continue(i + 1)
+                }
+                let next = argv.get_cloned(i + 1)
+                if !takes_value(next) { break .Some(value_required("--$name")) }
+                if p.set_value(name, argv[i + 1].clone()) is .Some(o) { break .Some(o) }
+                continue(i + 2)
+            }
+            if eq != std.u64.MAX {
+                let flag = if name == "pretend" { "--dry-run" } else { "--$name" }
+                break .Some(usage_error("unexpected value '${body[(eq + 1)..body.len()]}' for '$flag' found; no more were expected", "", flag_usage(p.cmd, flag)))
+            }
+            if p.flag(name) is .Some(o) { break .Some(o) }
+            continue(i + 1)
+        }
+        if tok.starts_with("-") && tok.len() > 1 {
+            // A short cluster such as `-fq` or `-dPATH`.
+            let step: Option<u64> = loop (j: u64 = 1) {
+                if j >= tok.len() { break Option.Some(1u64) }
+                let c = tok[j..(j + 1)].clone()
+                let name = short_name(c)
+                let version_here = name == "version" && p.cmd.is_empty() && !p.in_help
+                if name.is_empty() || (name == "version" && !version_here) {
+                    if p.cmd == "exec" && p.args.is_empty() && j == 1 {
+                        break Option<u64>.None
+                    }
+                    return unknown_option(p.cmd, "-$c")
+                }
+                if name == "dir" {
+                    if j + 1 < tok.len() {
+                        if p.set_value("dir", tok[(j + 1)..tok.len()].clone()) is .Some(o) { return o }
+                        break Option.Some(1u64)
+                    }
+                    let next = argv.get_cloned(i + 1)
+                    if !takes_value(next) { return value_required("--dir") }
+                    if p.set_value("dir", argv[i + 1].clone()) is .Some(o) { return o }
+                    break Option.Some(2u64)
+                }
+                if p.flag(name) is .Some(o) { return o }
+                continue(j + 1)
+            }
+            let .Some(s) = step else {
+                // exec with an unknown hyphen token: the command starts here.
+                if p.positional(tok) is .Some(o) { break .Some(o) }
+                continue(i + 1)
+            }
+            continue(i + s)
+        }
+        if p.positional(tok) is .Some(o) { break .Some(o) }
+        continue(i + 1)
+    }
+    if stop is .Some(o) {
+        return o
+    }
+
+    if p.in_help {
+        let target = p.help_target ?? ""
+        return Outcome.Print { text: cmd_help(target), code: 0, to_err: false }
+    }
+    if p.cmd.is_empty() {
+        return Outcome.Print { text: root_help(), code: 2, to_err: true }
+    }
+    if !p.root_seen.second.is_empty() {
+        return usage_error("the argument '${p.root_seen.first}' cannot be used with '${p.root_seen.second}'", "", flag_usage("", p.root_seen.first))
+    }
+    if !p.sub_seen.second.is_empty() {
+        return usage_error("the argument '${p.sub_seen.first}' cannot be used with '${p.sub_seen.second}'", "", flag_usage(p.cmd, p.sub_seen.first))
+    }
+    // clap missed this case: `-f link -s` set both, and force won. That ran
+    // `link --force` on a real $HOME, so refuse it here on purpose.
+    if p.global.force && p.global.skip {
+        let first = p.root_seen.first.clone()
+        let second = if first == "--force" { "--skip" } else { "--force" }
+        return usage_error("the argument '$first' cannot be used with '$second'", "", flag_usage("", first))
+    }
+    let required = cmd_required(p.cmd)
+    if !required.is_empty() && p.args.is_empty() {
+        let shown = required.trim()
+        return usage_error("the following required arguments were not provided:\n  $shown", "", "homesick-new ${p.cmd}$required")
+    }
+    Outcome.Run { parsed: Parsed { global: p.global, cmd: p.cmd, args: p.args } }
+}

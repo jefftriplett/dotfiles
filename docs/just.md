@@ -155,6 +155,21 @@ Available recipes:
         start             # start the Syncthing LaunchAgent
         status            # show the LaunchAgent state and the log sizes
         stop              # stop the Syncthing LaunchAgent until the next login
+    voxl:
+        log               # follow the voxl log
+        restart           # restart the voxl LaunchAgent
+        service-install   # run voxl from our LaunchAgent, so it starts at login and restarts when it exits
+        service-uninstall # remove the voxl LaunchAgent
+        start             # start the voxl LaunchAgent
+        status            # show the LaunchAgent state and the end of the log
+        stop              # stop the voxl LaunchAgent until the next login
+        wake              # wake the display, so voxl can capture it
+
+    [blood]
+    blood-check          # check, lint, and test every Blood tool under blood/
+    blood-install        # build and install every Blood tool under blood/ to ~/.local/bin
+    homesick-new-install # build and install homesick-new (castle-free homesick) to ~/.local/bin
+    projects-install     # build and install projects (projects/workon/mkproject) to ~/.local/bin
 
     [database]
     postgresql-upgrade   # upgrade PostgreSQL to latest version and migrate databases
@@ -171,15 +186,6 @@ Available recipes:
     update               # update project to run at its current version
     upgrade              # update and upgrade Homebrew packages
     upgrade-all          # upgrade all tools (uv pythons and mise packages)
-
-    [rust]
-    homesick-new-build   # build homesick-new (castle-free Rust homesick) in release mode
-    homesick-new-install # build and install homesick-new to ~/.local/bin
-    projects-build       # build projects (the Rust projects/workon/mkproject) in release mode
-    projects-install     # build and install projects to ~/.local/bin
-    rust-build           # build every Rust tool in the rust/ workspace in release mode
-    rust-check           # check formatting, lint with clippy, and run tests for the rust/ workspace
-    rust-install         # build and install every Rust tool under rust/ to ~/.local/bin
 
     [services]
     restart              # restart Homebrew services

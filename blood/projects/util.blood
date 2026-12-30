@@ -1,0 +1,498 @@
+/// Small shared helpers: quoting, paths, hostnames, subprocesses, colour.
+///
+/// Each of these mirrors a helper the Python side keeps in _cmux.py or
+/// _projects.py, and has to agree with it byte for byte where the output is
+/// consumed by something else -- a session slug, a quoted argv, an eval'd line.
+namespace projects
+
+/// A command finished with this exit code; its message is already printed.
+@derive(Copy, Show)
+pub struct Exit { code: u8 }
+
+// -- output ---------------------------------------------------------------
+
+/// Write to stdout. A closed pipe (`projects list | head`) ends the
+/// process through SIGPIPE, the way a pipeline expects.
+/// Returns whether the write went through; with stdout itself failing there
+/// is nowhere left to report it.
+pub fn emit(text: str) -> bool needs { std.sys.Stdio } {
+    let written = try std.sys.Stdio.write_out(std.bytes.of_str(text))
+    written is .Ok(_)
+}
+
+/// println!
+pub fn out(message: str) needs { std.sys.Stdio } {
+    let _ = emit("$message\n")
+}
+
+/// eprint!
+pub fn emit_err(text: str) -> bool needs { std.sys.Stdio } {
+    let written = try std.sys.Stdio.write_err_bytes(std.bytes.of_str(text))
+    written is .Ok(_)
+}
+
+/// eprintln!
+pub fn err_line(message: str) needs { std.sys.Stdio } {
+    let _ = emit_err("$message\n")
+}
+
+// -- quoting --------------------------------------------------------------
+
+priv fn shlex_safe(b: u8) -> bool {
+    if std.text.is_ascii_alnum(b) {
+        return true
+    }
+    // _@%+=:,./-
+    b == 95u8 || b == 64u8 || b == 37u8 || b == 43u8 || b == 61u8 || b == 58u8 || b == 44u8 || b == 46u8 || b == 47u8 || b == 45u8
+}
+
+/// Python's shlex.quote: bare when every byte is "safe", else single-quoted.
+pub fn quote(value: str) -> str {
+    if value.is_empty() {
+        return "''"
+    }
+    let safe = true
+    for i in 0..value.len() {
+        if !shlex_safe(value.byte(i)) {
+            safe = false
+        }
+    }
+    if safe {
+        return value.clone()
+    }
+    let body = value.replace("'", "'\"'\"'")
+    "'$body'"
+}
+
+/// Python's shlex.join.
+pub fn join(argv: Vec<str>) -> str {
+    let words: Vec<str> = []
+    for arg in argv {
+        words.push(quote(arg))
+    }
+    std.text.join(words, " ")
+}
+
+priv fn is_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 11u8 || b == 12u8
+}
+
+/// Python's shlex.split, for the handful of places that take a command line
+/// from the environment ($EDITOR). Handles quotes and backslashes.
+pub fn split(line: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let current = ""
+    let in_word = false
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        let b = line.byte(i)
+        if b == 39u8 {
+            in_word = true
+            let j = i + 1
+            while j < n && line.byte(j) != 39u8 {
+                j += 1
+            }
+            current.push(line[i + 1..j].clone())
+            i = if j < n { j + 1 } else { n }
+        } else if b == 34u8 {
+            in_word = true
+            let j = i + 1
+            let done = false
+            while j < n && !done {
+                let c = line.byte(j)
+                if c == 34u8 {
+                    done = true
+                    j += 1
+                } else if c == 92u8 {
+                    if j + 1 < n {
+                        let w = std.text.scalar_len(line.byte(j + 1))
+                        current.push(line[j + 1..j + 1 + w].clone())
+                        j += 1 + w
+                    } else {
+                        j += 1
+                    }
+                } else {
+                    let w = std.text.scalar_len(c)
+                    current.push(line[j..j + w].clone())
+                    j += w
+                }
+            }
+            i = j
+        } else if b == 92u8 {
+            in_word = true
+            if i + 1 < n {
+                let w = std.text.scalar_len(line.byte(i + 1))
+                current.push(line[i + 1..i + 1 + w].clone())
+                i += 1 + w
+            } else {
+                i += 1
+            }
+        } else if is_space_byte(b) {
+            if in_word {
+                words.push(current.clone())
+                current = ""
+                in_word = false
+            }
+            i += 1
+        } else {
+            in_word = true
+            let w = std.text.scalar_len(b)
+            current.push(line[i..i + w].clone())
+            i += w
+        }
+    }
+    if in_word {
+        words.push(current)
+    }
+    words
+}
+
+/// tmux session names may not contain ":" or "."; spaces are legal but a
+/// nuisance to type at `tmux attach -t`. Must agree with session_slug() in
+/// ~/bin/_cmux.py and tmux_session_slug in ~/.tmux_session_name.bash.
+pub fn session_slug(name: str) -> str {
+    name.replace(":", "-").replace(".", "-").replace(" ", "-")
+}
+
+/// Python's repr() of a str, close enough for error messages.
+pub fn py_repr(value: str) -> str {
+    if value.contains("'") && !value.contains("\"") {
+        return "\"$value\""
+    }
+    let body = value.replace("\\", "\\\\").replace("'", "\\'")
+    "'$body'"
+}
+
+/// Rust's `{:<width}`: pad with spaces to `width` characters.
+pub fn pad_end(text: str, width: u64) -> str {
+    let out = text.clone()
+    let count: u64 = 0
+    for _ in text.chars() {
+        count += 1
+    }
+    while count < width {
+        out.push(" ")
+        count += 1
+    }
+    out
+}
+
+/// Rust's `str::to_lowercase`.
+pub fn lower(text: str) -> str {
+    std.text.lower(text)
+}
+
+/// The text before the first `sep`, or all of it.
+pub fn first_part(text: str, sep: str) -> str {
+    let at = text.find(sep) ?? text.len()
+    text[0..at].clone()
+}
+
+// -- paths ----------------------------------------------------------------
+
+pub fn home() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME") ?? "/"
+}
+
+/// Path::join for the plain string paths used here.
+pub fn path_join(base: str, child: str) -> str {
+    if child.starts_with("/") {
+        return child.clone()
+    }
+    if base.is_empty() {
+        return child.clone()
+    }
+    if base.ends_with("/") {
+        return "$base$child"
+    }
+    "$base/$child"
+}
+
+/// Path::expanduser for the "~" and "~/..." forms the registry stores.
+pub fn expand(path: str) -> str needs { std.sys.Env } {
+    if path == "~" {
+        return home()
+    }
+    if path.starts_with("~/") {
+        return path_join(home(), path[2..path.len()].clone())
+    }
+    path.clone()
+}
+
+/// Rewrite this machine's home prefix back to "~", so a stored path means the
+/// right thing on whichever Mac reads it.
+pub fn tildify(path: str) -> str needs { std.sys.Env } {
+    let h = home()
+    if path == h {
+        return "~"
+    }
+    let prefix = "$h/"
+    if path.starts_with(prefix) {
+        let rest = path[prefix.len()..path.len()].clone()
+        return "~/$rest"
+    }
+    path.clone()
+}
+
+/// Require portable registry paths, not cwd-relative surprises.
+pub fn validate_path(value: str, field: str) -> Result<str, str> {
+    if value.trim().is_empty() {
+        return .Err("$field must not be empty")
+    }
+    if value.starts_with("~/") || value.starts_with("/") {
+        return .Ok(value.clone())
+    }
+    let shown = py_repr(value)
+    .Err("$field must be absolute or start with '~/' (got $shown)")
+}
+
+/// Shell expression for `path` as evaluated on the *remote* host: a leading
+/// "~" has to survive quoting and expand over there, not here.
+pub fn remote_path_expr(path: str) -> str {
+    if path == "~" {
+        return "\"$$HOME\""
+    }
+    if path.starts_with("~/") {
+        let rest = quote(path[2..path.len()].clone())
+        return "\"$$HOME\"/$rest"
+    }
+    quote(path)
+}
+
+/// Path::is_dir: follows symlinks; false on any error.
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if st is .Ok(s) {
+        return s.kind is .Dir
+    }
+    false
+}
+
+/// Path::is_file: follows symlinks; false on any error.
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if st is .Ok(s) {
+        return s.kind is .File
+    }
+    false
+}
+
+priv fn is_executable(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if st is .Ok(s) {
+        let mode: u64 = s.mode.to_u64()
+        return (s.kind is .File) && (mode & 73) != 0
+    }
+    false
+}
+
+pub fn which(binary: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(":") {
+        let candidate = path_join(dir, binary)
+        if is_executable(candidate) {
+            return .Some(candidate)
+        }
+    }
+    .None
+}
+
+pub fn config_home() -> str needs { std.sys.Env } {
+    let dir = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if !dir.is_empty() {
+        return dir
+    }
+    path_join(home(), ".config")
+}
+
+/// ~/.config/cmux-tmux, shared with the cmux-* scripts.
+pub fn cmux_config_dir() -> str needs { std.sys.Env } {
+    path_join(config_home(), "cmux-tmux")
+}
+
+/// Directory names in `dir`: following symlinks, hidden ones skipped, the
+/// way the bash `"$dir"/*/` glob did. Unsorted (read_dir order).
+pub fn subdirs(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let entries = try std.sys.Fs.list(dir)
+    if entries is .Ok(list) {
+        for entry in list {
+            if !entry.name.starts_with(".") && is_dir(path_join(dir, entry.name)) {
+                names.push(entry.name.clone())
+            }
+        }
+    }
+    names
+}
+
+// -- hostnames -------------------------------------------------------------
+
+pub fn hostname() -> str needs { std.sys.Env } {
+    std.sys.Env.hostname() ?? ""
+}
+
+/// The names this machine calls itself: the full hostname and its first
+/// dotted component, lowercased.
+pub fn local_hostnames() -> Vec<str> needs { std.sys.Env } {
+    let name = lower(hostname())
+    let short = first_part(name, ".")
+    let names: Vec<str> = [name.clone()]
+    if short != name {
+        names.push(short)
+    }
+    names
+}
+
+// -- subprocesses ------------------------------------------------------------
+
+/// A finished child: `code` is its exit code, or -1 for a signal.
+pub struct Ran { code: i64, stdout: str, stderr: str }
+
+pub fn Ran.success(r: Ran) -> bool {
+    r.code == 0
+}
+
+/// Why a child produced no `Ran`.
+pub enum RunError { Io { message: str }, Timeout }
+
+pub fn RunError.message(e: RunError) -> str {
+    match e {
+        .Io { message } => message.clone(),
+        .Timeout => "timed out",
+    }
+}
+
+pub fn exit_code(status: std.sys.Exit) -> i64 {
+    match status {
+        .Code { code } => code.to_i64(),
+        .Signal { .. } => -1,
+        .Unknown => -1,
+    }
+}
+
+/// Text for an `IoError`, close to what Rust's io::Error displays.
+pub fn io_message(e: std.sys.IoError) -> str {
+    match e.kind {
+        .NotFound => "No such file or directory (os error 2)",
+        .Denied => "Permission denied (os error 13)",
+        .Exists => "File exists (os error 17)",
+        .NotDir => "Not a directory (os error 20)",
+        .IsDir => "Is a directory (os error 21)",
+        .NotPermitted => "Operation not permitted (os error 1)",
+        _ => e.kind.message(),
+    }
+}
+
+/// A captured command, ready for `run_captured` or a batch.
+pub fn captured_command(argv: Vec<str>, timeout_secs: u64) -> std.sys.Command {
+    let cmd = std.sys.command(argv[0])
+    cmd.args = argv.slice(1, argv.len())
+    cmd.timeout_ns = timeout_secs * 1000000000
+    cmd
+}
+
+/// subprocess.run(capture_output=True, text=True, timeout=...); `timeout_secs`
+/// 0 means none.
+pub fn run_captured(argv: Vec<str>, timeout_secs: u64) -> Result<Ran, RunError> needs { std.sys.Process } {
+    let cmd = captured_command(argv, timeout_secs)
+    let result = try std.sys.Process.run_status(cmd)
+    match result {
+        .Ok(output) => ran_of(output),
+        .Err(e) => {
+            if e.kind is .TimedOut {
+                return .Err(.Timeout)
+            }
+            .Err(.Io { message: io_message(e) })
+        }
+    }
+}
+
+/// An `Output` as a `Ran`, or a timeout.
+pub fn ran_of(output: std.sys.Output) -> Result<Ran, RunError> {
+    if output.timed_out {
+        return .Err(.Timeout)
+    }
+    .Ok(Ran { code: exit_code(output.status), stdout: output.stdout.clone(), stderr: output.stderr.clone() })
+}
+
+// -- colour ----------------------------------------------------------------
+
+/// Styles are named for what they mean, not what colour they are -- the same
+/// theme the Python `projects` used through rich.
+@derive(Copy, Eq)
+pub enum Style { Add, Update, Would, ReasonSession, ReasonSessionIdle, ReasonWorkspace, ReasonDefault, Machine, Path, Extra, Name, Warn, Error, Muted }
+
+pub fn Style.code(s: Style) -> str {
+    match s {
+        .Add => "1;32",
+        .Update => "1;33",
+        .Would => "1;36",
+        .ReasonSession => "32",
+        .ReasonSessionIdle => "38;5;65",
+        .ReasonWorkspace => "36",
+        .ReasonDefault => "2",
+        .Machine => "35",
+        .Path => "34",
+        .Extra => "2;36",
+        .Name => "1",
+        .Warn => "33",
+        .Error => "1;31",
+        .Muted => "2",
+    }
+}
+
+pub fn style_for_reason(reason: str) -> Style {
+    match reason {
+        "session" => Style.ReasonSession,
+        "session-idle" => Style.ReasonSessionIdle,
+        "workspace" => Style.ReasonWorkspace,
+        _ => Style.ReasonDefault,
+    }
+}
+
+priv fn colour_enabled(is_tty: bool) -> bool needs { std.sys.Env } {
+    if !(std.sys.Env.var("NO_COLOR") ?? "").is_empty() {
+        return false
+    }
+    if !(std.sys.Env.var("FORCE_COLOR") ?? "").is_empty() {
+        return true
+    }
+    if !is_tty {
+        return false
+    }
+    let term = std.sys.Env.var("TERM")
+    if term is .Some(t) {
+        return t != "dumb"
+    }
+    true
+}
+
+pub fn stdout_colour() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    colour_enabled(std.sys.Stdio.is_tty(1i32))
+}
+
+pub fn stderr_colour() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    colour_enabled(std.sys.Stdio.is_tty(2i32))
+}
+
+/// Styled text for stdout.
+pub fn paint(style: Style, text: str) -> str needs { std.sys.Env, std.sys.Stdio } {
+    paint_if(stdout_colour(), style, text)
+}
+
+pub fn paint_if(enabled: bool, style: Style, text: str) -> str {
+    if enabled && !text.is_empty() {
+        let code = style.code()
+        return "\u{1b}[${code}m$text\u{1b}[0m"
+    }
+    text.clone()
+}
+
+pub fn warn(message: str) needs { std.sys.Env, std.sys.Stdio } {
+    err_line(paint_if(stderr_colour(), Style.Warn, message))
+}
+
+pub fn fail_msg(message: str) needs { std.sys.Env, std.sys.Stdio } {
+    err_line(paint_if(stderr_colour(), Style.Error, message))
+}

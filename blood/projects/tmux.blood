@@ -1,0 +1,266 @@
+/// tmux sessions (here and over ssh) and the cmux session dump.
+///
+/// The pieces of ~/bin/_cmux.py that `projects` uses: listing and killing
+/// sessions, and reading the machine each cmux workspace is pinned to.
+namespace projects
+
+/// Fields joined with US (\x1f): no tmux name or path contains a control char,
+/// so it is an unambiguous delimiter where a tab would not be.
+pub fn session_format() -> str {
+    "#{session_name}\u{1f}#{session_attached}\u{1f}#{session_path}\u{1f}#{session_windows}"
+}
+
+pub struct TmuxSession { name: str, attached: i64, path: str, windows: i64 }
+
+pub fn TmuxSession.is_attached(s: TmuxSession) -> bool {
+    s.attached > 0
+}
+
+/// Rust's str::lines: split on "\n", drop one trailing "\r" from each line,
+/// and no empty last line.
+pub fn rust_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start: u64 = 0
+    let n = text.len()
+    for i in 0..n {
+        if text.byte(i) == 10u8 {
+            let end = if i > start && text.byte(i - 1) == 13u8 { i - 1 } else { i }
+            lines.push(text[start..end].clone())
+            start = i + 1
+        }
+    }
+    if start < n {
+        let end = if text.byte(n - 1) == 13u8 { n - 1 } else { n }
+        lines.push(text[start..end].clone())
+    }
+    lines
+}
+
+/// Lines that do not split into the expected fields are skipped: a remote
+/// `bash -lc` may interleave login-profile chatter with the real output.
+pub fn parse_sessions(stdout: str) -> Vec<TmuxSession> {
+    let sessions: Vec<TmuxSession> = []
+    for line in rust_lines(stdout) {
+        if line.trim().is_empty() {
+            continue
+        }
+        let parts = line.split("\u{1f}")
+        if parts.len() != 4 {
+            continue
+        }
+        let attached: Option<i64> = try std.num.parse_i64(parts[1].trim())
+        let windows: Option<i64> = try std.num.parse_i64(parts[3].trim())
+        if attached is .Some(a) {
+            if windows is .Some(w) {
+                sessions.push(TmuxSession { name: parts[0].clone(), attached: a, path: parts[2].clone(), windows: w })
+            }
+        }
+    }
+    sessions
+}
+
+pub enum ProbeError { Timeout { seconds: u64 }, Failed { message: str } }
+
+pub fn ProbeError.message(e: ProbeError) -> str {
+    match e {
+        .Timeout { seconds } => "timed out after ${seconds}s",
+        .Failed { message } => message.clone(),
+    }
+}
+
+priv fn ssh_argv(host: str, timeout: u64, command: str) -> Vec<str> {
+    let q = quote(command)
+    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=$timeout", host.clone(), "bash -lc $q"]
+}
+
+/// The argv and time limit (0 for none) of a probe here or on `host`.
+///
+/// ssh rather than mosh: this is a one-shot non-interactive command.
+/// BatchMode means a host that would prompt fails fast instead of hanging, and
+/// the overall timeout guards an ssh that connects but never returns.
+pub fn sessions_argv(host: Option<str>, timeout: u64) -> (Vec<str>, u64) {
+    let tmux: Vec<str> = ["tmux", "list-sessions", "-F", session_format()]
+    if host is .Some(h) {
+        return (ssh_argv(h, timeout, join(tmux)), timeout * 4)
+    }
+    (tmux, 0)
+}
+
+/// What a finished probe means: sessions, or why there are none to show.
+pub fn probe_result(host: Option<str>, timeout: u64, ran: Result<Ran, RunError>) -> Result<Vec<TmuxSession>, ProbeError> {
+    let output = match ran {
+        .Ok(o) => o,
+        .Err(.Timeout) => return .Err(.Timeout { seconds: timeout * 4 }),
+        .Err(.Io { message }) => return .Err(.Failed { message: message.clone() }),
+    }
+    if !output.success() {
+        // "no server running on ..." is the normal no-sessions case.
+        if output.stderr.contains("no server running") {
+            return .Ok([])
+        }
+        let message = output.stderr.trim()
+        if !message.is_empty() {
+            if host is .None {
+                return .Err(.Failed { message: "tmux list-sessions failed: $message" })
+            }
+            return .Err(.Failed { message })
+        }
+        let code = output.code
+        return .Err(.Failed { message: "ssh exited $code" })
+    }
+    .Ok(parse_sessions(output.stdout))
+}
+
+/// Sessions here, or on `host` over ssh. Empty when no server runs.
+pub fn tmux_sessions(host: Option<str>, timeout: u64) -> Result<Vec<TmuxSession>, ProbeError> needs { std.sys.Process } {
+    let (argv, limit) = sessions_argv(host, timeout)
+    probe_result(host, timeout, run_captured(argv, limit))
+}
+
+/// Kill one session, here or on `host`. "-t=name" rather than "-t name":
+/// a bare -t matches as a prefix, and would happily kill "agents-scratch" if
+/// "agents" itself had already gone away.
+pub fn kill_session(name: str, host: Option<str>, timeout: u64) -> Result<(), str> needs { std.sys.Process } {
+    let tmux: Vec<str> = ["tmux", "kill-session", "-t=$name"]
+    let argv: Vec<str> = tmux.clone()
+    let limit: u64 = 0
+    if host is .Some(h) {
+        argv = ssh_argv(h, timeout, join(tmux))
+        limit = timeout * 4
+    }
+    let output = match run_captured(argv, limit) {
+        .Ok(o) => o,
+        .Err(e) => return .Err(e.message()),
+    }
+    if !output.success() {
+        let message = output.stderr.trim()
+        if message.is_empty() {
+            let code = output.code
+            return .Err("exited $code")
+        }
+        return .Err(message)
+    }
+    .Ok(())
+}
+
+// -- cmux session dump -----------------------------------------------------------
+
+/// One workspace from ~/.config/cmux-tmux/session-dump.{toml,json}, reduced to
+/// the fields the import reads.
+pub struct Workspace { title: str, cwd: str, host: Option<str>, session: Option<str> }
+
+/// The title without the display-only "[mosh] " label.
+pub fn Workspace.base_title(w: Workspace) -> str {
+    let title = w.title.clone()
+    while title.starts_with("[mosh] ") {
+        title = title[7..title.len()].clone()
+    }
+    title
+}
+
+pub fn Workspace.session_name(w: Workspace) -> str {
+    if w.session is .Some(s) {
+        if !s.is_empty() {
+            return s.clone()
+        }
+    }
+    session_slug(w.base_title())
+}
+
+/// Prefer the TOML dump; fall back to JSON only if the TOML is absent.
+pub fn default_dump_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let toml_path = path_join(cmux_config_dir(), "session-dump.toml")
+    if is_file(toml_path) {
+        return toml_path
+    }
+    path_join(cmux_config_dir(), "session-dump.json")
+}
+
+priv fn json_str(v: std.json.Value, key: str) -> Option<str> {
+    let got = try v.get(key)
+    if got is .Ok(found) {
+        if found is .Str { value } {
+            return .Some(value.clone())
+        }
+    }
+    .None
+}
+
+priv fn toml_str(entries: Vec<toml.Entry>, key: str) -> Option<str> {
+    for e in entries {
+        if e.key == key {
+            if e.value is .Str { v } {
+                return .Some(v.clone())
+            }
+            return .None
+        }
+    }
+    .None
+}
+
+/// Read a dump: a bare list of workspaces or a {"workspaces": [...]} wrapper,
+/// in either format. Entries without a title or cwd are an error, as they are
+/// for the Python loader.
+pub fn load_dump(path: str) -> Result<Vec<Workspace>, str> needs { std.sys.Fs } {
+    let found: Vec<Workspace> = []
+    if path.ends_with(".json") {
+        let text = match read_file_text(path) {
+            .Ok(t) => t,
+            .Err(m) => return .Err(m),
+        }
+        let parsed = try std.json.Value.parse(text)
+        let data = match parsed {
+            .Ok(v) => v,
+            .Err(_) => return .Err("invalid JSON"),
+        }
+        let list = data.clone()
+        if data is .Object { .. } {
+            let inner = try data.get("workspaces")
+            list = match inner {
+                .Ok(v) => v,
+                .Err(_) => return .Err("dump has no workspaces list"),
+            }
+        }
+        if !(list is .List { .. }) {
+            return .Err("dump has no workspaces list")
+        }
+        for i in 0..list.len() {
+            let entry = list.at(i) ?? std.json.Value.Null
+            let .Some(title) = json_str(entry, "title") else { return .Err("workspace without a title") }
+            let .Some(cwd) = json_str(entry, "cwd") else { return .Err("workspace without a cwd") }
+            // "machine" is the pre-rename spelling of "host".
+            let host = json_str(entry, "host")
+            if host is .None {
+                host = json_str(entry, "machine")
+            }
+            found.push(Workspace { title, cwd, host, session: json_str(entry, "session") })
+        }
+        return .Ok(found)
+    }
+
+    let data = match parse_toml_file(path) {
+        .Ok(v) => v,
+        .Err(m) => return .Err(m),
+    }
+    let .Table { entries } = data else { return .Err("dump has no workspaces list") }
+    let list: Option<Vec<toml.Value>> = .None
+    for e in entries {
+        if e.key == "workspaces" {
+            if e.value is .Array { items } {
+                list = .Some(items.clone())
+            }
+        }
+    }
+    let .Some(items) = list else { return .Err("dump has no workspaces list") }
+    for item in items {
+        let .Table { entries } = item else { continue }
+        let .Some(title) = toml_str(entries, "title") else { return .Err("workspace without a title") }
+        let .Some(cwd) = toml_str(entries, "cwd") else { return .Err("workspace without a cwd") }
+        let host = toml_str(entries, "host")
+        if host is .None {
+            host = toml_str(entries, "machine")
+        }
+        found.push(Workspace { title, cwd, host, session: toml_str(entries, "session") })
+    }
+    .Ok(found)
+}

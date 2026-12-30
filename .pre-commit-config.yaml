@@ -38,18 +38,11 @@ repos:
         language: system
         files: (^|/)(justfile|.*\.justfile)$
 
-      # Whole-workspace runs, not per file: rustfmt and clippy work on the
-      # crates under rust/, which share one Cargo workspace.
-      - id: cargo-fmt
-        name: cargo fmt --check
-        entry: cargo fmt --all --check --manifest-path rust/Cargo.toml
+      # Whole-package runs, not per file: blood check and lint work on a
+      # package under blood/, not on one file.
+      - id: blood-check
+        name: blood check and lint
+        entry: bash -c 'for p in blood/projects blood/homesick-new; do (cd "$p" && blood check && blood lint) || exit 1; done'
         language: system
-        files: ^rust/
-        pass_filenames: false
-
-      - id: cargo-clippy
-        name: cargo clippy -D warnings
-        entry: cargo clippy --quiet --locked --workspace --all-targets --manifest-path rust/Cargo.toml -- -D warnings
-        language: system
-        files: ^rust/
+        files: ^blood/
         pass_filenames: false

@@ -1,0 +1,116 @@
+/// projects: a Blood port of ~/bin/projects-archive, plus the logic behind
+/// the `workon` and `mkproject` shell functions.
+///
+/// Manages the project registry in ~/Projects/projects.toml: which machine
+/// each project lives on, where it lives there, and which tmux session holds
+/// it. The file format is unchanged, so this and the Python
+/// `projects-archive` can be run against the same registry.
+///
+/// `workon` and `mkproject` have to change the calling shell (cd, activate a
+/// virtualenv), which no child process can do. So the hidden `workon` and
+/// `mkproject` subcommands print shell code, and the thin `workon` and
+/// `mkproject` functions in ~/.bashrc.d/61-workon.bash eval it.
+namespace projects
+
+/// Hold one interprocess lock across a mutating command.
+priv fn locked(parsed: Parsed) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let fd = lock_registry()?
+    let result = try run_locked(parsed)
+    std.sys.Fs.close_quiet(move fd)
+    if result is .Err(e) {
+        fail e
+    }
+}
+
+priv fn run_locked(parsed: Parsed) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let name = parsed.one("name") ?? ""
+    match parsed.path {
+        "add" => cmd_add(AddOptions {
+            name,
+            machine: parsed.one("machine"),
+            path: parsed.one("path"),
+            work: parsed.flag("work"),
+            session: parsed.one("session"),
+            tmux: parsed.tmux(),
+            description: parsed.one("description"),
+            force: parsed.flag("force"),
+        })?,
+        "set" => cmd_set(SetOptions {
+            name,
+            machine: parsed.one("machine"),
+            path: parsed.one("path"),
+            tmux_path: parsed.one("tmux_path"),
+            session: parsed.one("session"),
+            tmux: parsed.tmux(),
+            description: parsed.one("description"),
+            clear: parsed.many("clear"),
+        })?,
+        "remove" => cmd_remove(name)?,
+        "import" => cmd_import(ImportArgs {
+            dry_run: parsed.flag("dry_run"),
+            machines: parsed.many("machine"),
+            no_sessions: parsed.flag("no_sessions"),
+            sessions_only: parsed.flag("sessions_only"),
+            timeout: parsed.number("timeout", 5),
+            force: parsed.flag("force"),
+        })?,
+        "scan" => cmd_import(ImportArgs { dry_run: parsed.flag("dry_run") })?,
+        "create" => cmd_create(CreateOptions {
+            name,
+            machine: parsed.one("machine"),
+            path: parsed.one("path"),
+            work: parsed.flag("work"),
+            session: parsed.one("session"),
+            tmux: parsed.tmux(),
+            python: parsed.one("python") ?? "3",
+            dry_run: parsed.flag("dry_run"),
+        })?,
+        "init" => cmd_init(parsed.flag("force"))?,
+        "machines add" => cmd_machines_add(parsed.one("key") ?? "", parsed.one("host"), parsed.one("hostname"), parsed.flag("check"))?,
+        "machines remove" => cmd_machines_remove(parsed.one("key") ?? "")?,
+        _ => {},
+    }
+}
+
+priv fn run(parsed: Parsed) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    match parsed.path {
+        "" => cmd_list(.None, false, false)?,
+        "list" => cmd_list(parsed.one("machine"), parsed.flag("long"), parsed.flag("names_only"))?,
+        "add" | "set" | "remove" | "import" | "create" | "init" | "machines add" | "machines remove" => locked(parsed)?,
+        "scan" => {
+            fail_msg("`projects scan` is now `projects import`; running that.")
+            locked(parsed)?
+        },
+        "resolve" => cmd_resolve(parsed.one("name") ?? "", parsed.one("machine"), parsed.flag("shell"), parsed.flag("json"))?,
+        "sessions" => cmd_sessions(parsed.many("machine"), parsed.flag("attached"), parsed.flag("names"), parsed.one("kill"), parsed.flag("yes"), parsed.number("timeout", 5))?,
+        "edit" => cmd_edit()?,
+        "machines" | "machines list" => cmd_machines_list()?,
+        "names" => {
+            for name in all_names() {
+                out(name)
+            }
+        },
+        "workon" => cmd_workon(parsed.many("args"))?,
+        "mkproject" => cmd_mkproject(parsed.many("args"))?,
+        _ => {},
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let parsed = match parse_args(std.os.args()) {
+        .Ok(p) => p,
+        .Err(.Help { text }) => {
+            let _ = emit(if clap_colour(1) { text.clone() } else { strip_ansi(text) })
+            return 0
+        },
+        .Err(.Error { text }) => {
+            let _ = emit_err(if clap_colour(2) { text.clone() } else { strip_ansi(text) })
+            return 2
+        },
+    }
+    let result = try run(parsed)
+    match result {
+        .Ok(_) => 0,
+        .Err(e) => e.code,
+    }
+}

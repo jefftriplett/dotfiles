@@ -1,0 +1,74 @@
+/// Path helpers behave like the Rust `Path` methods they replace.
+namespace homesick_new
+
+test "pjoin follows Path::join" {
+    provide { std.sys.Host } {
+        assert pjoin("/a", "b") == "/a/b"
+        assert pjoin("/a/", "b") == "/a/b"
+        assert pjoin("/a", "/b") == "/b"
+        assert pjoin("/a", "") == "/a/"
+        assert pjoin("", "b") == "b"
+    }
+}
+
+test "parent and file_name" {
+    provide { std.sys.Host } {
+        assert parent("/a/b") == .Some("/a")
+        assert parent("/a") == .Some("/")
+        assert parent("a") == .Some("")
+        assert parent("/").is_none()
+        assert parent("").is_none()
+        assert file_name("/a/b/") == "b"
+        assert file_name("/a/..") == ""
+    }
+}
+
+test "starts_with and strip_prefix use whole components" {
+    provide { std.sys.Host } {
+        assert path_starts_with("/a/bc", "/a")
+        assert !path_starts_with("/a/bc", "/a/b")
+        assert path_starts_with("/a/b/", "/a/b")
+        assert strip_prefix("/home/me/.config/x", "/home/me") == .Some(".config/x")
+        assert strip_prefix("/elsewhere", "/home/me").is_none()
+        assert path_eq("/a//b/./c", "/a/b/c")
+        assert !path_eq("a/b", "/a/b")
+    }
+}
+
+test "absolute keeps dot-dot and folds dots" {
+    provide { std.sys.Host } {
+        assert absolute("/a/./b//c/")? == "/a/b/c"
+        assert absolute("/a/../b")? == "/a/../b"
+    }
+}
+
+test "io_text matches the Rust error text" {
+    provide { std.sys.Host } {
+        let e = std.sys.IoError { kind: .NotFound, path: "/x" }
+        assert io_text(e) == "No such file or directory (os error 2)"
+    }
+}
+
+test "canonical requires the path to exist" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-canon")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        std.sys.write_text(pjoin(root, "f"), "x")?
+        std.sys.Fs.symlink(pjoin(root, "f"), pjoin(root, "l"))?
+        std.sys.Fs.symlink(pjoin(root, "gone"), pjoin(root, "dangling"))?
+        assert canonical(pjoin(root, "l"))? == pjoin(root, "f")
+        let missing = try canonical(pjoin(root, "nope"))
+        assert missing.is_err()
+        let dangling = try canonical(pjoin(root, "dangling"))
+        assert dangling.is_err()
+        assert real(pjoin(root, "nope")) == pjoin(root, "nope")
+    }
+}
+
+test "pad12 right-aligns like Rust" {
+    provide { std.sys.Host } {
+        assert pad12("symlink") == "     symlink"
+        assert pad12("exec 'a long command'") == "exec 'a long command'"
+    }
+}

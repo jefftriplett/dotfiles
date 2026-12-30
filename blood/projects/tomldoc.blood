@@ -1,0 +1,822 @@
+/// A lossless TOML document, as much of toml_edit as the registry needs.
+///
+/// The Rust `projects` re-read projects.toml with toml_edit and rewrote it in
+/// place, so comments, key spellings, and spacing survived a save. This keeps
+/// the same pieces toml_edit keeps (the "decor" around each header, key, and
+/// value) and reproduces what toml_edit writes back after the registry's
+/// edits, byte for byte on the files `projects` itself writes.
+namespace projects
+
+/// One `key = value` line. `prefix` holds every blank and comment line
+/// before it, plus its indent.
+pub struct TomlKv {
+    prefix: str,
+    key_raw: str,
+    key: str,
+    dotted: bool,
+    key_suffix: str,
+    val_prefix: str,
+    val_raw: str,
+    val_suffix: str,
+    /// Key formatting was reset (toml_edit's `Key::fmt`): no prefix, a
+    /// default spelling, and a single space before `=`.
+    key_reset: bool,
+}
+
+/// One `[a.b]` (or `[[a.b]]`) header and the key-values under it.
+pub struct TomlSection {
+    has_decor: bool,
+    prefix: str,
+    suffix: str,
+    keys_raw: Vec<str>,
+    keys: Vec<str>,
+    is_array: bool,
+    kvs: Vec<TomlKv>,
+}
+
+pub struct TomlDoc { root: Vec<TomlKv>, sections: Vec<TomlSection>, trailing: str }
+
+pub fn TomlDoc.empty() -> TomlDoc {
+    TomlDoc { root: [], sections: [], trailing: "" }
+}
+
+// -- encoding (toml_write's defaults) ---------------------------------------
+
+priv fn is_bare_key_byte(b: u8) -> bool {
+    std.text.is_ascii_alnum(b) || b == 45u8 || b == 95u8
+}
+
+priv fn hex4(v: u64) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    let shift: u64 = 12
+    loop (s: u64 = shift) {
+        let d = (v >> s) & 15
+        out.push(digits[d..d + 1].clone())
+        if s == 0 {
+            break
+        }
+        continue(s - 4)
+    }
+    out
+}
+
+/// toml_write's escaping writer for basic strings.
+priv fn write_escaped(decoded: str, is_ml: bool) -> str {
+    let out = ""
+    let max_dq: u64 = if is_ml { 2 } else { 0 }
+    let seq: u64 = 0
+    let n = decoded.len()
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < n {
+        let b = decoded.byte(i)
+        let esc = ""
+        let raw_escape = false
+        if b == 34u8 {
+            seq += 1
+            if seq > max_dq {
+                esc = "\\\""
+            }
+        } else {
+            seq = 0
+        }
+        if esc.is_empty() {
+            if b == 8u8 {
+                esc = "\\b"
+            } else if b == 9u8 {
+                esc = "\\t"
+            } else if b == 10u8 && !is_ml {
+                esc = "\\n"
+            } else if b == 12u8 {
+                esc = "\\f"
+            } else if b == 13u8 {
+                esc = "\\r"
+            } else if b == 92u8 {
+                esc = "\\\\"
+            } else if b != 10u8 && (b <= 31u8 || b == 127u8) {
+                raw_escape = true
+            }
+        }
+        if !esc.is_empty() || raw_escape {
+            out.push(decoded[start..i].clone())
+            if raw_escape {
+                out.push("\\u")
+                out.push(hex4(b.to_u64()))
+            } else {
+                out.push(esc)
+            }
+            start = i + 1
+            if !esc.is_empty() && b == 34u8 {
+                seq = 0
+            }
+        }
+        i += 1
+    }
+    out.push(decoded[start..n].clone())
+    out
+}
+
+/// A string value as toml_edit writes `Value::from(&str)`.
+pub fn toml_value_str(decoded: str) -> str {
+    let max_sq: u64 = 0
+    let max_dq: u64 = 0
+    let sq: u64 = 0
+    let dq: u64 = 0
+    let escape_codes = false
+    let escape = false
+    let newline = false
+    for i in 0..decoded.len() {
+        let b = decoded.byte(i)
+        if b == 39u8 {
+            sq += 1
+            max_sq = std.num.max(max_sq, sq)
+        } else {
+            sq = 0
+        }
+        if b == 34u8 {
+            dq += 1
+            max_dq = std.num.max(max_dq, dq)
+        } else {
+            dq = 0
+        }
+        if b == 92u8 {
+            escape = true
+        } else if b == 9u8 {
+        } else if b == 10u8 {
+            newline = true
+        } else if b <= 31u8 || b == 127u8 {
+            escape_codes = true
+        }
+    }
+    let nl = if newline { "\n" } else { "" }
+    // basic pretty
+    if !escape_codes && !escape && max_dq == 0 && !newline {
+        return "\"$decoded\""
+    }
+    // literal
+    if !escape_codes && max_sq == 0 && !newline {
+        return "'$decoded'"
+    }
+    // multi-line basic pretty
+    if !escape_codes && !escape && max_dq <= 2 {
+        let body = write_escaped(decoded, true)
+        return "\"\"\"$nl$body\"\"\""
+    }
+    // multi-line literal
+    if !escape_codes && max_sq <= 2 {
+        return "'''$nl$decoded'''"
+    }
+    if newline {
+        let body = write_escaped(decoded, true)
+        return "\"\"\"$nl$body\"\"\""
+    }
+    let body = write_escaped(decoded, false)
+    "\"$body\""
+}
+
+/// A key as toml_edit writes `Key::new(key)`.
+pub fn toml_key_str(decoded: str) -> str {
+    let unquoted = !decoded.is_empty()
+    let single = false
+    let double = false
+    let escape_codes = false
+    let escape = false
+    for i in 0..decoded.len() {
+        let b = decoded.byte(i)
+        if !is_bare_key_byte(b) {
+            unquoted = false
+        }
+        if b == 39u8 {
+            single = true
+        } else if b == 34u8 {
+            double = true
+        } else if b == 92u8 {
+            escape = true
+        } else if b != 9u8 && (b <= 31u8 || b == 127u8) {
+            escape_codes = true
+        }
+    }
+    if unquoted {
+        return decoded.clone()
+    }
+    if !escape_codes && !escape && !double {
+        return "\"$decoded\""
+    }
+    if !escape_codes && !single {
+        return "'$decoded'"
+    }
+    let body = write_escaped(decoded, false)
+    "\"$body\""
+}
+
+pub fn toml_bool(value: bool) -> str {
+    if value { "true" } else { "false" }
+}
+
+// -- parsing ------------------------------------------------------------------
+
+/// A TOML syntax problem the scanner cannot get past.
+@derive(Show)
+pub struct TomlSyntax { msg: str }
+
+priv struct Scan { text: str, at: u64 }
+
+priv fn Scan.done(s: Scan) -> bool {
+    s.at >= s.text.len()
+}
+
+priv fn Scan.peek(s: Scan) -> u8 {
+    if s.at < s.text.len() { s.text.byte(s.at) } else { 0u8 }
+}
+
+priv fn Scan.peek_at(s: Scan, off: u64) -> u8 {
+    if s.at + off < s.text.len() { s.text.byte(s.at + off) } else { 0u8 }
+}
+
+/// Spaces and tabs.
+priv fn Scan.skip_ws(mut s: Scan) {
+    while !s.done() && (s.peek() == 32u8 || s.peek() == 9u8) {
+        s.at += 1
+    }
+}
+
+/// A `#` comment up to, not including, the newline.
+priv fn Scan.skip_comment(mut s: Scan) {
+    if s.peek() == 35u8 {
+        while !s.done() && s.peek() != 10u8 {
+            s.at += 1
+        }
+        if s.at > 0 && s.text.byte(s.at - 1) == 13u8 && !s.done() {
+            s.at -= 1
+        }
+    }
+}
+
+/// A newline ("\n" or "\r\n"), if one is next.
+priv fn Scan.eat_newline(mut s: Scan) -> bool {
+    if s.peek() == 10u8 {
+        s.at += 1
+        return true
+    }
+    if s.peek() == 13u8 && s.peek_at(1) == 10u8 {
+        s.at += 2
+        return true
+    }
+    false
+}
+
+/// The whitespace, comments, and newlines before the next item.
+priv fn Scan.decor(mut s: Scan) -> str {
+    let start = s.at
+    loop {
+        s.skip_ws()
+        s.skip_comment()
+        if !s.eat_newline() {
+            break
+        }
+    }
+    s.text[start..s.at].clone()
+}
+
+/// The rest of a line after a header or value: whitespace and a comment.
+priv fn Scan.line_suffix(mut s: Scan) -> str fails { TomlSyntax } {
+    let start = s.at
+    s.skip_ws()
+    s.skip_comment()
+    let end = s.at
+    if !s.done() && !s.eat_newline() {
+        let line = s.text[start..std.num.min(s.text.len(), start + 20)].clone()
+        fail TomlSyntax { msg: "expected newline, found: $line" }
+    }
+    s.text[start..end].clone()
+}
+
+priv fn hex_value(text: str) -> u64 {
+    let v: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let d: u64 = if b >= 48u8 && b <= 57u8 {
+            (b - 48u8).to_u64()
+        } else if b >= 97u8 && b <= 102u8 {
+            (b - 87u8).to_u64()
+        } else if b >= 65u8 && b <= 70u8 {
+            (b - 55u8).to_u64()
+        } else {
+            0
+        }
+        v = v * 16 + d
+    }
+    v
+}
+
+/// Scan a quoted string starting at `s.at`; answer its raw text and its
+/// decoded value.
+priv fn Scan.quoted(mut s: Scan) -> (str, str) fails { TomlSyntax } {
+    let start = s.at
+    let q = s.peek()
+    let triple = s.peek_at(1) == q && s.peek_at(2) == q
+    let decoded = ""
+    if triple {
+        s.at += 3
+        // A newline right after the opening delimiter is trimmed.
+        if s.peek() == 10u8 {
+            s.at += 1
+        } else if s.peek() == 13u8 && s.peek_at(1) == 10u8 {
+            s.at += 2
+        }
+        loop {
+            if s.done() {
+                fail TomlSyntax { msg: "unterminated multi-line string" }
+            }
+            let b = s.peek()
+            if b == q && s.peek_at(1) == q && s.peek_at(2) == q {
+                // Up to two more quotes belong to the content.
+                let extra: u64 = 0
+                while extra < 2 && s.peek_at(3 + extra) == q {
+                    extra += 1
+                }
+                for _ in 0..extra {
+                    decoded.push(if q == 34u8 { "\"" } else { "'" })
+                }
+                s.at += 3 + extra
+                break
+            }
+            if q == 34u8 && b == 92u8 {
+                s.at += 1
+                // Line-ending backslash: trim the newline and following whitespace.
+                let c = s.peek()
+                if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 {
+                    while !s.done() && (s.peek() == 32u8 || s.peek() == 9u8 || s.peek() == 10u8 || s.peek() == 13u8) {
+                        s.at += 1
+                    }
+                } else {
+                    decoded.push(s.escape()?)
+                }
+            } else {
+                let w = std.text.scalar_len(b)
+                decoded.push(s.text[s.at..s.at + w].clone())
+                s.at += w
+            }
+        }
+    } else {
+        s.at += 1
+        loop {
+            if s.done() || s.peek() == 10u8 {
+                fail TomlSyntax { msg: "unterminated string" }
+            }
+            let b = s.peek()
+            if b == q {
+                s.at += 1
+                break
+            }
+            if q == 34u8 && b == 92u8 {
+                s.at += 1
+                decoded.push(s.escape()?)
+            } else {
+                let w = std.text.scalar_len(b)
+                decoded.push(s.text[s.at..s.at + w].clone())
+                s.at += w
+            }
+        }
+    }
+    (s.text[start..s.at].clone(), decoded)
+}
+
+/// One escape after a backslash in a basic string.
+priv fn Scan.escape(mut s: Scan) -> str fails { TomlSyntax } {
+    let c = s.peek()
+    s.at += 1
+    match c {
+        98u8 => "\u{8}",
+        116u8 => "\t",
+        110u8 => "\n",
+        102u8 => "\u{c}",
+        114u8 => "\r",
+        101u8 => "\u{1b}",
+        34u8 => "\"",
+        92u8 => "\\",
+        117u8 | 85u8 => {
+            let len: u64 = if c == 117u8 { 4 } else { 8 }
+            if s.at + len > s.text.len() {
+                fail TomlSyntax { msg: "bad unicode escape" }
+            }
+            let v = hex_value(s.text[s.at..s.at + len].clone())
+            s.at += len
+            std.text.from_scalar(v.to_u32())
+        },
+        120u8 => {
+            if s.at + 2 > s.text.len() {
+                fail TomlSyntax { msg: "bad hex escape" }
+            }
+            let v = hex_value(s.text[s.at..s.at + 2].clone())
+            s.at += 2
+            std.text.from_scalar(v.to_u32())
+        },
+        _ => fail TomlSyntax { msg: "invalid escape" },
+    }
+}
+
+/// A dotted key: answer raw text, decoded segments.
+priv fn Scan.key_path(mut s: Scan) -> (str, Vec<str>) fails { TomlSyntax } {
+    let start = s.at
+    let segs: Vec<str> = []
+    loop {
+        s.skip_ws()
+        let b = s.peek()
+        if b == 34u8 || b == 39u8 {
+            let (_, decoded) = s.quoted()?
+            segs.push(decoded)
+        } else {
+            let k = s.at
+            while !s.done() && is_bare_key_byte(s.peek()) {
+                s.at += 1
+            }
+            if k == s.at {
+                fail TomlSyntax { msg: "invalid key" }
+            }
+            segs.push(s.text[k..s.at].clone())
+        }
+        let end = s.at
+        s.skip_ws()
+        if s.peek() == 46u8 {
+            s.at += 1
+            continue
+        }
+        s.at = end
+        break
+    }
+    (s.text[start..s.at].clone(), segs)
+}
+
+/// Skip a value: strings, arrays and inline tables (nested), or a scalar.
+priv fn Scan.value(mut s: Scan) fails { TomlSyntax } {
+    let b = s.peek()
+    if b == 34u8 || b == 39u8 {
+        let _ = s.quoted()?
+        return
+    }
+    if b == 91u8 || b == 123u8 {
+        let depth: u64 = 0
+        loop {
+            if s.done() {
+                fail TomlSyntax { msg: "unterminated array or inline table" }
+            }
+            let c = s.peek()
+            if c == 34u8 || c == 39u8 {
+                let _ = s.quoted()?
+                continue
+            }
+            if c == 35u8 {
+                s.skip_comment()
+                continue
+            }
+            if c == 91u8 || c == 123u8 {
+                depth += 1
+            } else if c == 93u8 || c == 125u8 {
+                depth -= 1
+                if depth == 0 {
+                    s.at += 1
+                    return
+                }
+            }
+            s.at += 1
+        }
+    }
+    let start = s.at
+    while !s.done() {
+        let c = s.peek()
+        if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 35u8 {
+            // A date and time separated by a space.
+            if c == 32u8 && s.at - start == 10 && std.text.is_ascii_digit(s.peek_at(1)) && s.text.byte(start + 4) == 45u8 {
+                s.at += 1
+                continue
+            }
+            break
+        }
+        s.at += 1
+    }
+    if start == s.at {
+        fail TomlSyntax { msg: "expected a value" }
+    }
+}
+
+/// Parse a document, keeping every byte of formatting.
+pub fn TomlDoc.parse(text: str) -> TomlDoc fails { TomlSyntax } {
+    let s = Scan { text: text.clone(), at: 0 }
+    let doc = TomlDoc.empty()
+    let current: Option<TomlSection> = .None
+    loop {
+        let prefix = s.decor()
+        if s.done() {
+            doc.trailing = prefix
+            break
+        }
+        if s.peek() == 91u8 {
+            let is_array = s.peek_at(1) == 91u8
+            s.at += if is_array { 2 } else { 1 }
+            let (raw, keys) = s.key_path()?
+            s.skip_ws()
+            let close: u64 = if is_array { 2 } else { 1 }
+            if s.peek() != 93u8 || (is_array && s.peek_at(1) != 93u8) {
+                fail TomlSyntax { msg: "invalid table header" }
+            }
+            s.at += close
+            let suffix = s.line_suffix()?
+            let raws = split_header_raw(raw)
+            if current is .Some(_) {
+                let .Some(prev) = std.mem.replace(mut current, .None) else { return doc }
+                doc.sections.push(prev)
+            }
+            current = .Some(TomlSection { has_decor: true, prefix, suffix, keys_raw: raws, keys, is_array, kvs: [] })
+            continue
+        }
+        let (key_raw, segs) = s.key_path()?
+        let ks = s.at
+        s.skip_ws()
+        let key_suffix = s.text[ks..s.at].clone()
+        if s.peek() != 61u8 {
+            fail TomlSyntax { msg: "expected `=` after key" }
+        }
+        s.at += 1
+        let vs = s.at
+        s.skip_ws()
+        let val_prefix = s.text[vs..s.at].clone()
+        let v0 = s.at
+        s.value()?
+        let val_raw = s.text[v0..s.at].clone()
+        let val_suffix = s.line_suffix()?
+        let dotted = segs.len() > 1
+        let key = if dotted { std.text.join(segs, ".") } else { segs[0].clone() }
+        let kv = TomlKv { prefix, key_raw, key, dotted, key_suffix, val_prefix, val_raw, val_suffix, key_reset: false }
+        if current is .Some(_) {
+            let .Some(sec) = std.mem.replace(mut current, .None) else { return doc }
+            let updated = sec
+            updated.kvs.push(kv)
+            current = .Some(updated)
+        } else {
+            doc.root.push(kv)
+        }
+    }
+    if current is .Some(_) {
+        let .Some(last) = std.mem.replace(mut current, .None) else { return doc }
+        doc.sections.push(last)
+    }
+    doc
+}
+
+/// Split a header's raw key path into raw segments, outside quotes.
+priv fn split_header_raw(raw: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    let quote: u8 = 0u8
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if quote != 0u8 {
+            if b == 92u8 && quote == 34u8 {
+                i += 1
+            } else if b == quote {
+                quote = 0u8
+            }
+        } else if b == 34u8 || b == 39u8 {
+            quote = b
+        } else if b == 46u8 {
+            parts.push(raw[start..i].clone().trim())
+            start = i + 1
+        }
+        i += 1
+    }
+    parts.push(raw[start..raw.len()].clone().trim())
+    parts
+}
+
+// -- rendering ------------------------------------------------------------------
+
+priv fn render_kv(mut out: str, kv: TomlKv) {
+    if kv.key_reset {
+        out.push(toml_key_str(kv.key))
+        out.push(" =")
+    } else {
+        out.push(kv.prefix)
+        out.push(kv.key_raw)
+        out.push(kv.key_suffix)
+        out.push("=")
+    }
+    out.push(kv.val_prefix)
+    out.push(kv.val_raw)
+    out.push(kv.val_suffix)
+    out.push("\n")
+}
+
+/// Write the document back out, in toml_edit's table order.
+pub fn TomlDoc.render(doc: TomlDoc) -> str {
+    let out = ""
+    for kv in doc.root {
+        render_kv(mut out, kv)
+    }
+    let first_table = doc.root.is_empty()
+    for sec in doc.sections {
+        if sec.has_decor {
+            out.push(sec.prefix)
+        } else if !first_table {
+            out.push("\n")
+        }
+        first_table = false
+        out.push(if sec.is_array { "[[" } else { "[" })
+        out.push(std.text.join(sec.keys_raw, "."))
+        out.push(if sec.is_array { "]]" } else { "]" })
+        out.push(sec.suffix)
+        out.push("\n")
+        for kv in sec.kvs {
+            render_kv(mut out, kv)
+        }
+    }
+    out.push(doc.trailing)
+    out
+}
+
+// -- editing ----------------------------------------------------------------------
+
+/// A managed value to write: its key and its encoded TOML text.
+pub struct TomlSet { key: str, raw: str }
+
+/// toml_edit's `update_table`: keep only the keys in `values` (their value
+/// decor survives, their key formatting is reset), replace their values, and
+/// append the new ones in order.
+pub fn update_kvs(kvs: Vec<TomlKv>, values: Vec<TomlSet>) -> Vec<TomlKv> {
+    let kept: Vec<TomlKv> = []
+    for kv in kvs {
+        if kv.dotted {
+            continue
+        }
+        let wanted = false
+        for v in values {
+            if v.key == kv.key {
+                wanted = true
+            }
+        }
+        if wanted {
+            kept.push(kv.clone())
+        }
+    }
+    for v in values {
+        let found = false
+        for kv in mut kept {
+            if kv.key == v.key {
+                kv.val_raw = v.raw.clone()
+                kv.key_reset = true
+                found = true
+            }
+        }
+        if !found {
+            kept.push(TomlKv { prefix: "", key_raw: toml_key_str(v.key), key: v.key.clone(), dotted: false, key_suffix: " ", val_prefix: " ", val_raw: v.raw.clone(), val_suffix: "", key_reset: false })
+        }
+    }
+    kept
+}
+
+/// The explicit `[a.b]` section at `path`, if the document has one.
+pub fn TomlDoc.find_section(doc: TomlDoc, path: Vec<str>) -> Option<u64> {
+    for i in 0..doc.sections.len() {
+        let sec = doc.sections[i]
+        if !sec.is_array && sec.keys == path {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// A section's key-values, decoded keys only, in order.
+pub fn TomlDoc.section_kvs(doc: TomlDoc, path: Vec<str>) -> Vec<TomlKv> {
+    if doc.find_section(path) is .Some(i) {
+        return doc.sections[i].kvs.clone()
+    }
+    []
+}
+
+/// Top-level keys in the order toml_edit's root table holds them.
+priv fn root_order(doc: TomlDoc) -> Vec<str> {
+    let order: Vec<str> = []
+    for kv in doc.root {
+        let k = if kv.dotted { first_part(kv.key, ".") } else { kv.key.clone() }
+        if !order.contains(k) {
+            order.push(k)
+        }
+    }
+    for sec in doc.sections {
+        if !order.contains(sec.keys[0]) {
+            order.push(sec.keys[0].clone())
+        }
+    }
+    order
+}
+
+/// Sections in toml_edit's depth-first table order: within each level,
+/// tables come in the order they were first named.
+priv fn tree_order(sections: Vec<TomlSection>) -> Vec<TomlSection> {
+    // First appearance of every key path prefix.
+    let seen: Vec<str> = []
+    for sec in sections {
+        for depth in 1..=sec.keys.len() {
+            let id = path_id(sec.keys, depth)
+            if !seen.contains(id) {
+                seen.push(id)
+            }
+        }
+    }
+    let ranked: Vec<(Vec<u64>, u64)> = []
+    for i in 0..sections.len() {
+        let sec = sections[i]
+        let rank: Vec<u64> = []
+        for depth in 1..=sec.keys.len() {
+            let id = path_id(sec.keys, depth)
+            rank.push(seen.find_index { x => x == id } ?? 0)
+        }
+        ranked.push((rank, i))
+    }
+    ranked.sort_by { a, b => compare_rank(a, b) }
+    let out: Vec<TomlSection> = []
+    for r in ranked {
+        out.push(sections.get_cloned(r.1) ?? sections[0].clone())
+    }
+    out
+}
+
+priv fn path_id(keys: Vec<str>, depth: u64) -> str {
+    let parts: Vec<str> = []
+    for i in 0..depth {
+        parts.push(keys[i].clone())
+    }
+    std.text.join(parts, "\u{0}")
+}
+
+priv fn compare_rank(a: (Vec<u64>, u64), b: (Vec<u64>, u64)) -> Ordering {
+    let n = std.num.min(a.0.len(), b.0.len())
+    for i in 0..n {
+        if a.0[i] < b.0[i] {
+            return Ordering.Less
+        }
+        if a.0[i] > b.0[i] {
+            return Ordering.Greater
+        }
+    }
+    if a.0.len() != b.0.len() {
+        return if a.0.len() < b.0.len() { Ordering.Less } else { Ordering.Greater }
+    }
+    if a.1 < b.1 { Ordering.Less } else if a.1 > b.1 { Ordering.Greater } else { Ordering.Equal }
+}
+
+/// One rebuilt top-level table: its replacement sections, in order.
+pub struct TomlTable { name: str, sections: Vec<TomlSection> }
+
+/// Replace whole top-level tables (`doc.insert(name, table)`): every section
+/// under `name` is dropped and `sections` take its place, at the table's old
+/// position, or at the end when it is new. Then lay out the document in
+/// toml_edit's order.
+pub fn TomlDoc.replace_tables(doc: TomlDoc, tables: Vec<TomlTable>) -> TomlDoc {
+    let order = root_order(doc)
+    for t in tables {
+        if !order.contains(t.name) {
+            order.push(t.name.clone())
+        }
+    }
+    let laid: Vec<TomlSection> = []
+    for name in order {
+        let replaced = false
+        for t in tables {
+            if t.name == name {
+                replaced = true
+                for sec in t.sections {
+                    laid.push(sec.clone())
+                }
+            }
+        }
+        if replaced {
+            continue
+        }
+        let group: Vec<TomlSection> = []
+        for sec in doc.sections {
+            if sec.keys[0] == name {
+                group.push(sec.clone())
+            }
+        }
+        for sec in move tree_order(group) {
+            laid.push(sec)
+        }
+    }
+    TomlDoc { root: doc.root.clone(), sections: laid, trailing: doc.trailing.clone() }
+}
+
+/// A rebuilt `[table.key]` entry, reusing the old one's decor and key
+/// spelling when the document has it.
+pub fn rebuilt_entry(doc: TomlDoc, table: str, key: str, values: Vec<TomlSet>) -> TomlSection {
+    let path: Vec<str> = [table.clone(), key.clone()]
+    if doc.find_section(path) is .Some(i) {
+        let old = doc.sections[i]
+        let raws: Vec<str> = [toml_key_str(table), old.keys_raw[old.keys_raw.len() - 1].clone()]
+        return TomlSection { has_decor: true, prefix: old.prefix.clone(), suffix: old.suffix.clone(), keys_raw: raws, keys: path, is_array: false, kvs: update_kvs(old.kvs, values) }
+    }
+    let raws: Vec<str> = [toml_key_str(table), toml_key_str(key)]
+    TomlSection { has_decor: false, prefix: "", suffix: "", keys_raw: raws, keys: path, is_array: false, kvs: update_kvs([], values) }
+}

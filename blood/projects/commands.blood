@@ -1,0 +1,1307 @@
+/// The `projects` subcommands, other than import (import.blood) and the
+/// workon/mkproject shell emitters (shell.blood).
+namespace projects
+
+/// Load the registry, or print why not and exit 2.
+pub fn load() -> Registry needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let loaded: Result<Registry, str> = match registry_path() {
+        .Ok(path) => Registry.load(path),
+        .Err(m) => Result.Err(m),
+    }
+    match loaded {
+        .Ok(r) => r,
+        .Err(m) => {
+            fail_msg("Could not load project registry: $m")
+            fail Exit { code: 2 }
+        },
+    }
+}
+
+/// The lock a mutating command holds from load to save.
+pub fn lock_registry() -> std.os.Fd needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let path = match registry_path() {
+        .Ok(p) => p,
+        .Err(m) => {
+            fail_msg(m)
+            fail Exit { code: 2 }
+        },
+    }
+    let got = try acquire_lock(path)
+    match got {
+        .Ok(fd) => fd,
+        .Err(e) => {
+            let msg = io_message(e)
+            fail_msg("Could not lock $path: $msg")
+            fail Exit { code: 2 }
+        },
+    }
+}
+
+priv fn save(registry: Registry) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    if registry.save() is .Err(m) {
+        let path = registry.path.clone()
+        fail_msg("Could not write $path: $m")
+        fail Exit { code: 1 }
+    }
+}
+
+pub fn mutation_path(value: str, field: str) -> str needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    match validate_path(tildify(value), field) {
+        .Ok(v) => v,
+        .Err(m) => {
+            fail_msg(m)
+            fail Exit { code: 2 }
+        },
+    }
+}
+
+priv fn unknown_machine(name: str) needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    fail_msg("Unknown machine: $name")
+    let q = quote(name)
+    fail_msg("Add it with: projects machines add $q")
+    fail Exit { code: 1 }
+}
+
+/// A machine key for `--machine`, or the unknown-machine error.
+priv fn machine_key_for(registry: Registry, name: str) -> str needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    if registry.machine(.Some(name.clone())) is .Some(m) {
+        return m.key.clone()
+    }
+    unknown_machine(name)?
+    ""
+}
+
+pub fn ensure_session_slug_available(projects: Vec<Project>, project: Project) needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    let slug = session_slug(project.session_name())
+    let conflicts: Vec<str> = []
+    for found in projects_for_session_slug(projects, slug) {
+        if found.key != project.key {
+            conflicts.push(found.key.clone())
+        }
+    }
+    if conflicts.is_empty() {
+        return
+    }
+    conflicts.sort()
+    let s = py_repr(slug)
+    let k = py_repr(project.key)
+    let joined = std.text.join(conflicts, ", ")
+    fail_msg("tmux session slug $s for $k collides with: $joined")
+    fail_msg("Choose a different project name or pass a unique --session.")
+    fail Exit { code: 1 }
+}
+
+pub fn require_project(registry: Registry, name: str, not_found_code: u8) -> Project needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    if registry.project(name) is .Some(p) {
+        return p
+    }
+    let n = py_repr(name)
+    let path = registry.path.clone()
+    fail_msg("No project named $n in $path")
+    let q = quote(name)
+    let hint = paint_if(stderr_colour(), Style.Name, "projects add $q")
+    err_line("Register it with: $hint")
+    fail Exit { code: not_found_code }
+}
+
+priv fn machine_key_of(m: Option<Machine>) -> Option<str> {
+    if m is .Some(found) {
+        return .Some(found.key.clone())
+    }
+    .None
+}
+
+// -- list ---------------------------------------------------------------------------
+
+/// Bare names by default, so the output pipes into grep, fzf, and xargs;
+/// `--long` brings back machines, paths, and sessions.
+priv fn cmd_list(machine: Option<str>, long_form: bool, names_only: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let registry = load()?
+    if registry.projects.is_empty() {
+        // Guidance goes to stderr, so `list | wc -l` on an empty registry
+        // counts zero.
+        let path = registry.path.clone()
+        warn("No projects registered in $path")
+        err_line("Add one with projects add NAME, or import your existing directories with projects import --dry-run.")
+        return
+    }
+    let long = long_form && !names_only
+
+    let wanted: Option<str> = .None
+    if machine is .Some(name) {
+        if registry.machine(.Some(name.clone())) is .Some(m) {
+            wanted = .Some(m.key.clone())
+        } else {
+            fail_msg("Unknown machine: $name")
+            fail Exit { code: 1 }
+        }
+    }
+
+    let keys: Vec<str> = []
+    for p in registry.projects {
+        keys.push(p.key.clone())
+    }
+    keys.sort()
+
+    if !long {
+        for key in keys {
+            let .Some(project) = registry.find_project_key(key) else { continue }
+            if wanted is .Some(w) {
+                if machine_key_of(registry.machine(project.machine)) != .Some(w.clone()) {
+                    continue
+                }
+            }
+            out(key)
+        }
+        return
+    }
+
+    let group_keys: Vec<str> = []
+    let groups: Vec<Vec<Project>> = []
+    for key in keys {
+        let .Some(project) = registry.find_project_key(key) else { continue }
+        if wanted is .Some(w) {
+            if machine_key_of(registry.machine(project.machine)) != .Some(w.clone()) {
+                continue
+            }
+        }
+        let group = if project.machine is .Some(m) { m.clone() } else { "(unset)" }
+        let .Some(i) = group_keys.find_index { g => g == group } else {
+            group_keys.push(group.clone())
+            groups.push([project.clone()])
+            continue
+        }
+        groups[i].push(project.clone())
+    }
+    let order: Vec<(str, u64)> = []
+    for i in 0..group_keys.len() {
+        order.push((group_keys[i].clone(), i))
+    }
+    order.sort_by { a, b => a.0.cmp(b.0) }
+
+    for entry in order {
+        let machine_key = entry.0.clone()
+        let projects = groups[entry.1].clone()
+        let local = if registry.machine(.Some(machine_key.clone())) is .Some(m) { m.is_local() } else { false }
+        let mark = if local { " ${paint(Style.Muted, "(this machine)")}" } else { "" }
+        let count = projects.len()
+        let head = paint(Style.Machine, machine_key)
+        let counted = paint(Style.Muted, "($count)")
+        out("$head$mark $counted")
+        for project in projects {
+            let session = project.session_name()
+            let suffix = if session != project.key { " ${paint(Style.Extra, "[$session]")}" } else { "" }
+            let nested = ""
+            if project.tmux_path is .Some(tp) {
+                nested = " ${paint(Style.Muted, "->")} ${paint(Style.Path, tp)}"
+            }
+            let name = paint(Style.Name, project.key)
+            let path = paint(Style.Path, project.path)
+            out("  $name$suffix  $path$nested")
+        }
+    }
+}
+
+// -- add / set / remove ---------------------------------------------------------------
+
+pub struct AddOptions {
+    name: str,
+    machine: Option<str>,
+    path: Option<str>,
+    work: bool,
+    session: Option<str>,
+    tmux: Option<bool>,
+    description: Option<str>,
+    force: bool,
+}
+
+pub fn cmd_add(opts: AddOptions) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    let name = opts.name.clone()
+
+    if registry.has_project(name) && !opts.force {
+        fail_msg("$name is already registered (pass --force to overwrite)")
+        fail Exit { code: 1 }
+    }
+
+    let raw_path = if opts.path is .Some(p) { p.clone() } else { "${registry.default_dir(opts.work)}/$name" }
+    let resolved_path = mutation_path(raw_path, "project path")?
+
+    // No machine unless you name one: every Mac holds a Syncthing mirror of
+    // the directory, so where it sits says nothing about where work happens.
+    let target: Option<str> = .None
+    if opts.machine is .Some(m) {
+        target = .Some(machine_key_for(registry, m)?)
+    }
+
+    let project = Project { key: name.clone(), machine: target.clone(), path: resolved_path.clone(), tmux: opts.tmux, session: opts.session.clone(), tmux_path: .None, description: opts.description.clone() }
+    ensure_session_slug_available(registry.projects, project)?
+    registry.put_project(move project)
+    save(registry)?
+    let where = if target is .Some(k) { "$k:" } else { "" }
+    out("Registered $name -> $where$resolved_path")
+}
+
+/// Fields `set --clear` can unset. `path` is absent: an entry without one
+/// cannot be resolved at all.
+pub fn clearable() -> Vec<str> {
+    ["machine", "tmux", "tmux_path", "session", "description"]
+}
+
+pub struct SetOptions {
+    name: str,
+    machine: Option<str>,
+    path: Option<str>,
+    tmux_path: Option<str>,
+    session: Option<str>,
+    tmux: Option<bool>,
+    description: Option<str>,
+    clear: Vec<str>,
+}
+
+@derive(Eq)
+pub enum Field { Text { v: str }, Flag { v: bool }, Unset }
+
+pub fn Field.repr(f: Field) -> str {
+    match f {
+        .Text { v } => py_repr(v),
+        .Flag { v } => if v { "True" } else { "False" },
+        .Unset => "None",
+    }
+}
+
+priv fn field_of(value: Option<str>) -> Field {
+    if value is .Some(v) {
+        return .Text { v: v.clone() }
+    }
+    .Unset
+}
+
+priv fn get_field(project: Project, field: str) -> Field {
+    match field {
+        "machine" => field_of(project.machine),
+        "path" => .Text { v: project.path.clone() },
+        "tmux_path" => field_of(project.tmux_path),
+        "session" => field_of(project.session),
+        "tmux" => if project.tmux is .Some(t) { .Flag { v: t } } else { .Unset },
+        "description" => field_of(project.description),
+        _ => .Unset,
+    }
+}
+
+priv fn text_of(value: Field) -> Option<str> {
+    if value is .Text { v } {
+        return .Some(v.clone())
+    }
+    .None
+}
+
+priv fn set_field(mut project: Project, field: str, value: Field) {
+    match field {
+        "machine" => project.machine = text_of(value),
+        "path" => project.path = text_of(value) ?? "",
+        "tmux_path" => project.tmux_path = text_of(value),
+        "session" => project.session = text_of(value),
+        "tmux" => project.tmux = if value is .Flag { v } { .Some(v) } else { .None },
+        "description" => project.description = text_of(value),
+        _ => {},
+    }
+}
+
+/// IndexMap::insert on a list of pairs: update in place, or append.
+priv fn upsert(mut updates: Vec<(str, Field)>, field: str, value: Field) {
+    for u in mut updates {
+        if u.0 == field {
+            u.1 = value.clone()
+            return
+        }
+    }
+    updates.push((field.clone(), value.clone()))
+}
+
+/// Edits only the fields you name, where `add --force` rewrites the entry.
+pub fn cmd_set(opts: SetOptions) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    let project = require_project(registry, opts.name, 1u8)?
+
+    for field in opts.clear {
+        if !clearable().contains(field) {
+            let f = py_repr(field)
+            let options = std.text.join(clearable(), ", ")
+            fail_msg("Cannot clear $f; try one of: $options")
+            fail Exit { code: 1 }
+        }
+    }
+
+    let updates: Vec<(str, Field)> = []
+    if opts.machine is .Some(m) {
+        let key = machine_key_for(registry, m)?
+        upsert(mut updates, "machine", .Text { v: key })
+    }
+    if opts.path is .Some(p) {
+        upsert(mut updates, "path", .Text { v: mutation_path(p, "project path")? })
+    }
+    if opts.tmux_path is .Some(tp) {
+        upsert(mut updates, "tmux_path", .Text { v: mutation_path(tp, "project tmux_path")? })
+    }
+    if opts.session is .Some(s) {
+        upsert(mut updates, "session", .Text { v: s.clone() })
+    }
+    if opts.tmux is .Some(t) {
+        upsert(mut updates, "tmux", .Flag { v: t })
+    }
+    if opts.description is .Some(d) {
+        upsert(mut updates, "description", .Text { v: d.clone() })
+    }
+    // Clears run last so `--session foo --clear session` is an unset.
+    for field in opts.clear {
+        upsert(mut updates, field, .Unset)
+    }
+
+    if updates.is_empty() {
+        let key = project.key.clone()
+        fail_msg("Nothing to change. Pass an option, or see: projects resolve $key")
+        fail Exit { code: 1 }
+    }
+
+    let changed: Vec<str> = []
+    for u in updates {
+        if get_field(project, u.0) != u.1 {
+            let r = u.1.repr()
+            changed.push("${u.0}=$r")
+        }
+    }
+    if changed.is_empty() {
+        let key = project.key.clone()
+        out("$key already matches; nothing written")
+        return
+    }
+
+    let updated = project.clone()
+    for u in updates {
+        set_field(mut updated, u.0, u.1)
+    }
+    if updated.validate() is .Err(m) {
+        fail_msg(m)
+        fail Exit { code: 2 }
+    }
+    ensure_session_slug_available(registry.projects, updated)?
+    let key = project.key.clone()
+    registry.put_project(move updated)
+    save(registry)?
+    let joined = std.text.join(changed, ", ")
+    out("Updated $key: $joined")
+}
+
+pub fn cmd_remove(name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    let key = require_project(registry, name, 1u8)?.key.clone()
+    registry.remove_project(key)
+    save(registry)?
+    let path = registry.path.clone()
+    out("Removed $key from $path")
+}
+
+// -- resolve ------------------------------------------------------------------------------
+
+/// serde_json's string escaping.
+pub fn json_string(text: str) -> str {
+    let out = "\""
+    let start: u64 = 0
+    let hex = "0123456789abcdef"
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let esc = if b == 34u8 {
+            "\\\""
+        } else if b == 92u8 {
+            "\\\\"
+        } else if b == 8u8 {
+            "\\b"
+        } else if b == 12u8 {
+            "\\f"
+        } else if b == 10u8 {
+            "\\n"
+        } else if b == 13u8 {
+            "\\r"
+        } else if b == 9u8 {
+            "\\t"
+        } else if b < 32u8 {
+            let hi = (b >> 4u8).to_u64()
+            let lo = (b & 15u8).to_u64()
+            "\\u00${hex[hi..hi + 1]}${hex[lo..lo + 1]}"
+        } else {
+            ""
+        }
+        if !esc.is_empty() {
+            out.push(text[start..i].clone())
+            out.push(esc)
+            start = i + 1
+        }
+    }
+    out.push(text[start..text.len()].clone())
+    out.push("\"")
+    out
+}
+
+priv fn json_opt(value: Option<str>) -> str {
+    if value is .Some(v) {
+        return json_string(v)
+    }
+    "null"
+}
+
+priv fn local_path(plan: Plan, path: str) -> str needs { std.sys.Env } {
+    if plan.local { expand(path) } else { path.clone() }
+}
+
+/// `--shell` emits eval-able assignments with every value shell-quoted here,
+/// so a path with a space in it survives the eval. `--machine` answers "what
+/// if this project were over there?" without touching the registry.
+priv fn cmd_resolve(name: str, machine: Option<str>, as_shell: bool, as_json: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let registry = load()?
+    let project = require_project(registry, name, 3u8)?
+
+    if machine is .Some(m) {
+        if registry.machine(.Some(m.clone())) is .Some(target) {
+            project.machine = .Some(target.key.clone())
+        } else {
+            fail_msg("Unknown machine: $m")
+            fail Exit { code: 1 }
+        }
+    }
+
+    let plan = match registry.plan(project) {
+        .Ok(p) => p,
+        .Err(m) => {
+            fail_msg(m)
+            fail Exit { code: 1 }
+        },
+    }
+    let machine_key: Option<str> = .None
+    let machine_host: Option<str> = .None
+    if plan.machine is .Some(m) {
+        machine_key = .Some(m.key.clone())
+        machine_host = .Some(m.host.clone())
+    }
+
+    if as_json {
+        let text = "{\n"
+        text.push("  \"name\": ${json_string(plan.project.key)},\n")
+        text.push("  \"machine\": ${json_opt(machine_key)},\n")
+        text.push("  \"host\": ${json_opt(machine_host)},\n")
+        text.push("  \"local\": ${toml_bool(plan.local)},\n")
+        text.push("  \"path\": ${json_string(plan.path)},\n")
+        text.push("  \"project_path\": ${json_string(plan.project_path)},\n")
+        text.push("  \"tmux_path\": ${json_opt(plan.project.tmux_path)},\n")
+        text.push("  \"session\": ${json_string(plan.session)},\n")
+        text.push("  \"tmux\": ${toml_bool(plan.tmux)},\n")
+        if plan.argv.is_empty() {
+            text.push("  \"argv\": []\n")
+        } else {
+            text.push("  \"argv\": [\n")
+            for i in 0..plan.argv.len() {
+                let comma = if i + 1 < plan.argv.len() { "," } else { "" }
+                text.push("    ${json_string(plan.argv[i])}$comma\n")
+            }
+            text.push("  ]\n")
+        }
+        text.push("}")
+        out(text)
+        return
+    }
+
+    if as_shell {
+        // Expanded only for local use; the remote argv keeps its own "~" so
+        // it expands against the remote home directory instead.
+        let pairs: Vec<(str, str)> = [
+            ("WORKON_RESOLVED_NAME", plan.project.key.clone()),
+            ("WORKON_RESOLVED_KIND", if plan.local { "local" } else { "remote" }),
+            ("WORKON_RESOLVED_MACHINE", machine_key ?? ""),
+            ("WORKON_RESOLVED_HOST", machine_host ?? ""),
+            ("WORKON_RESOLVED_PATH", local_path(plan, plan.path)),
+            ("WORKON_RESOLVED_PROJECT_PATH", local_path(plan, plan.project_path)),
+            ("WORKON_RESOLVED_SESSION", plan.session.clone()),
+            ("WORKON_RESOLVED_TMUX", if plan.tmux { "1" } else { "" }),
+        ]
+        for pair in pairs {
+            let q = quote(pair.1)
+            out("${pair.0}=$q")
+        }
+        let argv = join(plan.argv)
+        out("WORKON_RESOLVED_ARGV=($argv)")
+        return
+    }
+
+    let where = "local"
+    if plan.machine is .Some(m) {
+        if !plan.local {
+            where = "remote via ${m.host}"
+        }
+    }
+    let key = plan.project.key.clone()
+    out("$key  ($where)")
+    let shown = if plan.machine is .Some(m) { m.key.clone() } else { "(unset)" }
+    out("  machine    $shown")
+    let pp = plan.project_path.clone()
+    out("  path       $pp")
+    if plan.nested() {
+        let p = plan.path.clone()
+        out("  tmux_path  $p")
+    }
+    let disabled = if plan.tmux { "" } else { "  (tmux disabled)" }
+    let session = plan.session.clone()
+    out("  session    $session$disabled")
+    if !plan.argv.is_empty() {
+        let argv = join(plan.argv)
+        out("  command    $argv")
+    }
+}
+
+// -- sessions -----------------------------------------------------------------------------
+
+pub struct Probe { machine: Machine, result: Result<Vec<TmuxSession>, ProbeError> }
+
+/// Ask every machine for its sessions at once, so one sleeping Mac costs its
+/// own timeout rather than delaying every machine queued behind it.
+pub fn probe_all(targets: Vec<Machine>, timeout: u64) -> Vec<Probe> needs { std.sys.Env, std.sys.Process } {
+    let probes: Vec<Probe> = []
+    if targets.is_empty() {
+        return probes
+    }
+    let hosts: Vec<Option<str>> = []
+    let cmds: Vec<std.sys.Command> = []
+    for m in targets {
+        let host: Option<str> = if m.is_local() { .None } else { .Some(m.host.clone()) }
+        let (argv, limit) = sessions_argv(host, timeout)
+        cmds.push(captured_command(argv, limit))
+        hosts.push(host)
+    }
+    let batch = try std.sys.run_batch(cmds, targets.len())
+    if batch is .Ok(outputs) {
+        for i in 0..targets.len() {
+            let ran = ran_of(outputs[i])
+            probes.push(Probe { machine: targets[i].clone(), result: probe_result(hosts[i], timeout, ran) })
+        }
+        return probes
+    }
+    // A probe that could not start: ask each in turn, for its own error.
+    for i in 0..targets.len() {
+        probes.push(Probe { machine: targets[i].clone(), result: tmux_sessions(hosts[i], timeout) })
+    }
+    probes
+}
+
+pub fn resolve_targets(registry: Registry, wanted: Vec<str>) -> Vec<Machine> needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    if wanted.is_empty() {
+        return registry.machines.clone()
+    }
+    let found: Vec<Machine> = []
+    for name in wanted {
+        if registry.machine(.Some(name.clone())) is .Some(m) {
+            found.push(m)
+        } else {
+            fail_msg("Unknown machine: $name")
+            fail Exit { code: 1 }
+        }
+    }
+    found
+}
+
+/// The registered project a running session belongs to, if any. Path first,
+/// name second: the path is where the session actually is, while its name is
+/// a label that drifts.
+pub fn project_for_session(registry: Registry, machine_key: str, path: str, name: str) -> Option<Project> needs { std.sys.Env } {
+    let tilde = tildify(path)
+    let nested: Option<Project> = .None
+    for project in registry.projects {
+        if !owned_here(project, machine_key) {
+            continue
+        }
+        if tilde == project.path || project.tmux_path == .Some(tilde.clone()) {
+            return .Some(project.clone())
+        }
+        // Keep the deepest containing project, so a checkout nested under two
+        // registered directories picks the closer one.
+        if !project.path.is_empty() {
+            let base = trim_end_slashes(project.path)
+            if tilde.starts_with("$base/") {
+                let deeper = if nested is .Some(found) { project.path.len() > found.path.len() } else { true }
+                if deeper {
+                    nested = .Some(project.clone())
+                }
+            }
+        }
+    }
+    if nested is .Some(_) {
+        return nested
+    }
+    if registry.project(name) is .Some(found) {
+        if owned_here(found, machine_key) {
+            return .Some(found)
+        }
+    }
+    .None
+}
+
+priv fn owned_here(project: Project, machine_key: str) -> bool {
+    if project.machine is .Some(m) {
+        return m == machine_key
+    }
+    true
+}
+
+priv fn trim_end_slashes(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) == 47u8 {
+        end -= 1
+    }
+    path[0..end].clone()
+}
+
+/// One line from stdin, for a yes/no question.
+priv fn confirm(prompt: str) -> bool needs { std.sys.Stdio } {
+    let _ = emit("$prompt [y/N]: ")
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got = try std.sys.Stdio.read_in(mut buf)
+        let n = match got {
+            .Ok(n) => n,
+            .Err(_) => return false,
+        }
+        if n == 0 {
+            break
+        }
+        let seen = buf.view_of()
+        let has_newline = false
+        for b in seen {
+            if b == 10u8 {
+                has_newline = true
+            }
+        }
+        if has_newline {
+            break
+        }
+    }
+    let text = std.text.from_utf8_lossy(buf.view_of())
+    let line = first_part(text, "\n")
+    let answer = lower(line.trim())
+    answer == "y" || answer == "yes"
+}
+
+priv struct KillMatch { machine: Machine, session: TmuxSession, project: Option<Project>, exact: bool }
+
+/// Kill the session `wanted` names -- by tmux session name or by the key of
+/// the project it belongs to, slugified on both sides.
+priv fn kill_sessions(registry: Registry, probes: Vec<Probe>, wanted: str, yes: bool, timeout: u64) needs { std.sys.Env, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let slug = session_slug(wanted)
+    let matches: Vec<KillMatch> = []
+    for probe in sorted_probes(probes) {
+        let sessions = match probe.result {
+            .Ok(s) => s,
+            .Err(e) => {
+                // Reported, not swallowed: the session being looked for might
+                // be on exactly the Mac that did not answer.
+                let key = probe.machine.key.clone()
+                let msg = e.message()
+                fail_msg("$key: $msg")
+                continue
+            },
+        }
+        for session in sessions {
+            let project = project_for_session(registry, probe.machine.key, session.path, session.name)
+            let exact = wanted == session.name
+            let project_key: Option<str> = if project is .Some(p) { .Some(p.key.clone()) } else { .None }
+            let by_key = if project_key is .Some(k) { k == wanted || slug == session_slug(k) } else { false }
+            if exact || by_key || slug == session_slug(session.name) {
+                matches.push(KillMatch { machine: probe.machine.clone(), session: session.clone(), project, exact })
+            }
+        }
+    }
+
+    let exact: Vec<KillMatch> = []
+    for m in matches {
+        if m.exact {
+            exact.push(m.clone())
+        }
+    }
+    let found = if !exact.is_empty() {
+        exact
+    } else {
+        let colliding = projects_for_session_slug(registry.projects, slug)
+        if colliding.len() > 1 {
+            let w = py_repr(wanted)
+            let s = py_repr(slug)
+            let n = colliding.len()
+            fail_msg("$w maps to the shared tmux slug $s for $n projects:")
+            let keys: Vec<str> = []
+            for p in colliding {
+                keys.push(p.key.clone())
+            }
+            keys.sort()
+            for k in keys {
+                fail_msg("  $k")
+            }
+            fail_msg("Name the exact running tmux session instead.")
+            fail Exit { code: 1 }
+        }
+        matches
+    }
+
+    if found.is_empty() {
+        let w = py_repr(wanted)
+        fail_msg("No running session matches $w.")
+        err_line("See what is live with: projects sessions")
+        fail Exit { code: 1 }
+    }
+
+    // More than one match is ambiguous rather than an invitation to kill them
+    // all.
+    if found.len() > 1 {
+        let w = py_repr(wanted)
+        let n = found.len()
+        fail_msg("$w matches $n running sessions:")
+        for m in found {
+            let k = m.machine.key.clone()
+            let s = m.session.name.clone()
+            fail_msg("  $k: $s")
+        }
+        let machines: Vec<str> = []
+        for m in found {
+            machines.push(m.machine.key.clone())
+        }
+        machines.sort()
+        machines.dedup()
+        if machines.len() > 1 {
+            fail_msg("Narrow it with --machine, or name the exact session.")
+        } else {
+            fail_msg("Name the exact session to pick one.")
+        }
+        fail Exit { code: 1 }
+    }
+
+    let chosen = found[0]
+    let machine = chosen.machine.clone()
+    let session = chosen.session.clone()
+    let where = "${machine.key} (${machine.host})"
+    let label = "${session.name} on $where"
+    if chosen.project is .Some(p) {
+        if p.key != session.name {
+            label.push(" -- the ${p.key} project")
+        }
+    }
+
+    if machine.is_local() && !(std.sys.Env.var("TMUX") ?? "").is_empty() {
+        warn("This is the machine you are on, and you are inside tmux right now.")
+    }
+
+    if !yes {
+        let windows = if session.windows != 0 { "${session.windows} window(s), " } else { "" }
+        let state = if session.is_attached() { "attached" } else { "detached" }
+        let n = paint(Style.Name, session.name)
+        let w = paint(Style.Machine, where)
+        out("Kill $n on $w?")
+        let p = paint(Style.Path, tildify(session.path))
+        out("  $windows$state, in $p")
+        if !confirm("Everything running in it goes away") {
+            out(paint(Style.Muted, "Left alone."))
+            fail Exit { code: 1 }
+        }
+    }
+
+    let host: Option<str> = if machine.is_local() { .None } else { .Some(machine.host.clone()) }
+    if kill_session(session.name, host, timeout) is .Err(m) {
+        fail_msg("Could not kill $label: $m")
+        fail Exit { code: 1 }
+    }
+    let n = paint(Style.Name, session.name)
+    let w = paint(Style.Machine, where)
+    out("Killed $n on $w")
+}
+
+/// Probes in machine-key order.
+pub fn sorted_probes(probes: Vec<Probe>) -> Vec<Probe> {
+    let sorted = probes.clone()
+    sorted.sort_by { a, b => a.machine.key.cmp(b.machine.key) }
+    sorted
+}
+
+/// Show the tmux sessions running on every Mac, and what to type to reach one.
+priv fn cmd_sessions(machines: Vec<str>, attached: bool, names: bool, kill: Option<str>, yes: bool, timeout: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    if registry.machines.is_empty() {
+        fail_msg("No machines configured; run `projects init` first.")
+        fail Exit { code: 1 }
+    }
+    let targets = resolve_targets(registry, machines)?
+    let probes = probe_all(targets, timeout)
+
+    if kill is .Some(wanted) {
+        kill_sessions(registry, probes, wanted, yes, timeout)?
+        return
+    }
+
+    let total: u64 = 0
+    let unregistered: u64 = 0
+    for probe in sorted_probes(probes) {
+        let found = match probe.result {
+            .Ok(f) => f,
+            .Err(e) => {
+                // stderr, so --names stays pipeable while unreachable Macs
+                // stay visible.
+                let key = probe.machine.key.clone()
+                let msg = e.message()
+                fail_msg("$key: $msg")
+                continue
+            },
+        }
+        let listed: Vec<TmuxSession> = []
+        for s in found {
+            if s.is_attached() || !attached {
+                listed.push(s.clone())
+            }
+        }
+        if listed.is_empty() {
+            continue
+        }
+        total += listed.len()
+
+        if !names {
+            let local_mark = if probe.machine.is_local() { " ${paint(Style.Muted, "(this machine)")}" } else { "" }
+            let k = paint(Style.Machine, probe.machine.key)
+            let h = paint(Style.Muted, "(${probe.machine.host})")
+            out("$k $h$local_mark")
+        }
+
+        listed.sort_by { a, b => a.name.cmp(b.name) }
+        for session in listed {
+            let project = project_for_session(registry, probe.machine.key, session.path, session.name)
+            if names {
+                // Only registered projects: a name workon cannot open is
+                // worse than absent.
+                if project is .Some(p) {
+                    out(p.key)
+                }
+                continue
+            }
+            let state = if session.is_attached() { "attached" } else { "detached" }
+            let style = if session.is_attached() { Style.ReasonSession } else { Style.Muted }
+            let windows = if session.windows != 0 { "${session.windows}w" } else { "" }
+            let reach = if project is .Some(p) {
+                paint(Style.Name, "workon ${p.key}")
+            } else {
+                unregistered += 1
+                "${paint(Style.Path, tildify(session.path))} ${paint(Style.Warn, "(not registered)")}"
+            }
+            let name = pad_end(session.name, 38)
+            let st = paint(style, pad_end(state, 8))
+            let w = pad_end(windows, 4)
+            out("  $name $st $w $reach")
+        }
+    }
+
+    if names {
+        return
+    }
+    if total == 0 {
+        out(paint(Style.Muted, "No tmux sessions running anywhere."))
+        return
+    }
+    let summary = "\n${paint(Style.Name, "$total session(s)")}"
+    if unregistered > 0 {
+        summary.push(", ${paint(Style.Warn, "$unregistered with no registered project")} ${paint(Style.Muted, "(projects add <name> to fix)")}")
+    }
+    out(summary)
+}
+
+// -- create ----------------------------------------------------------------------------------
+
+/// The .envrc a new project gets: `layout uv`, plus `use tmux` unless the
+/// project opted out of a session.
+priv fn envrc_contents(name: str, tmux: bool) -> str {
+    if !tmux {
+        return "layout uv\n"
+    }
+    let q = quote(name)
+    "layout uv\nuse tmux $q\n"
+}
+
+/// Shell that creates the project directory, its venv, and its .envrc. Each
+/// step is guarded, so re-running on a half-made project finishes it.
+pub fn create_script(path: str, name: str, python: str, tmux: bool) -> str {
+    let path_expr = remote_path_expr(path)
+    let envrc = quote(envrc_contents(name, tmux))
+    let py = quote(python)
+    let lines: Vec<str> = [
+        "set -e",
+        "mkdir -p $path_expr",
+        "cd $path_expr",
+        "[ -d .venv ] || uv venv --python $py .venv",
+        "[ -f .envrc ] || printf %s $envrc > .envrc",
+        "command -v direnv >/dev/null 2>&1 && direnv allow . || true",
+        "echo created $path_expr",
+    ]
+    std.text.join(lines, "\n")
+}
+
+pub struct CreateOptions {
+    name: str,
+    machine: Option<str>,
+    path: Option<str>,
+    work: bool,
+    session: Option<str>,
+    tmux: Option<bool>,
+    python: str,
+    dry_run: bool,
+}
+
+/// Run `argv` with this terminal's stdin, stdout, and stderr.
+pub fn run_inherit(argv: Vec<str>) -> Result<std.sys.Exit, std.sys.IoError> needs { std.sys.Process } {
+    let words: Vec<std.bytes.Bytes> = []
+    for a in argv {
+        words.push(std.bytes.Bytes.from_vec(std.bytes.of_str(a)))
+    }
+    let raw = std.sys.RawCommand.new(move words)
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    try std.sys.run_raw_inherit(raw, opts)
+}
+
+/// Always creates here, even for a project registered to another machine:
+/// ~/Projects and ~/Work are Syncthing folders, so the directory arrives on
+/// its own, and `layout uv` builds a native venv over there on first entry.
+pub fn cmd_create(opts: CreateOptions) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    let name = opts.name.clone()
+
+    let raw_path = if opts.path is .Some(p) { p.clone() } else { "${registry.default_dir(opts.work)}/$name" }
+    let resolved_path = mutation_path(raw_path, "project path")?
+
+    let target: Option<str> = .None
+    if opts.machine is .Some(m) {
+        target = .Some(machine_key_for(registry, m)?)
+    }
+
+    if registry.has_project(name) {
+        fail_msg("$name is already registered; remove it first or pick another name")
+        fail Exit { code: 1 }
+    }
+
+    let want_tmux = opts.tmux ?? registry.tmux_default()
+    let session_name = opts.session ?? session_slug(name)
+    let project = Project { key: name.clone(), machine: target.clone(), path: resolved_path.clone(), tmux: opts.tmux, session: opts.session.clone(), tmux_path: .None, description: .None }
+    ensure_session_slug_available(registry.projects, project)?
+    let script = create_script(resolved_path, session_name, opts.python, want_tmux)
+    let argv: Vec<str> = ["bash", "-lc", script]
+    let where = if target is .Some(k) { "$k:" } else { "" }
+
+    if opts.dry_run {
+        out(join(argv))
+        out("# then register $name -> $where$resolved_path")
+        return
+    }
+
+    out("Creating $resolved_path")
+    match run_inherit(argv) {
+        .Ok(status) => {
+            if !(status is .Code { code: 0u8 }) {
+                fail_msg("Creation failed; not registering $name")
+                let code: u8 = if status is .Code { code } { code } else { 1u8 }
+                fail Exit { code }
+            }
+        },
+        .Err(e) => {
+            let msg = io_message(e)
+            fail_msg("Creation failed ($msg); not registering $name")
+            fail Exit { code: 1 }
+        },
+    }
+
+    registry.put_project(move project)
+    save(registry)?
+    out("Registered $name -> $where$resolved_path")
+}
+
+// -- edit / init ------------------------------------------------------------------------------
+
+pub fn cmd_edit() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    if !is_file(registry.path) {
+        let path = registry.path.clone()
+        fail_msg("No registry at $path (run `projects init` first)")
+        fail Exit { code: 1 }
+    }
+    let editor = std.sys.Env.var("EDITOR") ?? ""
+    if editor.is_empty() {
+        editor = std.sys.Env.var("VISUAL") ?? ""
+    }
+    if editor.is_empty() {
+        fail_msg("Set $$EDITOR (or $$VISUAL) to open the registry")
+        fail Exit { code: 1 }
+    }
+    let argv = split(editor)
+    if argv.is_empty() {
+        fail_msg("Set $$EDITOR (or $$VISUAL) to open the registry")
+        fail Exit { code: 1 }
+    }
+    argv.push(registry.path.clone())
+    match run_inherit(argv) {
+        .Ok(status) => {
+            if !(status is .Code { code: 0u8 }) {
+                let code: u8 = if status is .Code { code } { code } else { 1u8 }
+                fail Exit { code }
+            }
+        },
+        .Err(e) => {
+            let msg = io_message(e)
+            fail_msg("Could not run $editor: $msg")
+            fail Exit { code: 1 }
+        },
+    }
+}
+
+/// Machines listed in ~/.config/cmux-tmux/hosts.toml, keyed by the first
+/// dotted component of each ssh name.
+pub fn machines_from_hosts_toml(path: str) -> Result<Vec<Machine>, str> needs { std.sys.Fs } {
+    let data = match parse_toml_file(path) {
+        .Ok(v) => v,
+        .Err(m) => return .Err(m),
+    }
+    let machines: Vec<Machine> = []
+    let .Table { entries } = data else { return .Ok(machines) }
+    let aliases: Vec<toml.Entry> = []
+    let hosts: Vec<toml.Value> = []
+    for e in entries {
+        if e.key == "aliases" {
+            if e.value is .Table { entries } {
+                aliases = entries.clone()
+            }
+        }
+        if e.key == "hosts" {
+            if e.value is .Array { items } {
+                hosts = items.clone()
+            }
+        }
+    }
+    for h in hosts {
+        let .Str { v } = h else { continue }
+        let hostname: Option<str> = .None
+        for a in aliases {
+            if a.key == v {
+                if a.value is .Str { v } {
+                    hostname = .Some(v.clone())
+                }
+            }
+        }
+        machines.push(Machine { key: first_part(v, "."), host: v.clone(), hostname })
+    }
+    .Ok(machines)
+}
+
+priv fn upsert_machine(mut machines: Vec<Machine>, move machine: Machine) {
+    for m in mut machines {
+        if m.key == machine.key {
+            m.host = machine.host.clone()
+            m.hostname = machine.hostname.clone()
+            return
+        }
+    }
+    machines.push(machine)
+}
+
+/// Create the registry, importing machines from hosts.toml if it exists.
+pub fn cmd_init(force: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    if is_file(registry.path) && !registry.machines.is_empty() && !force {
+        let path = registry.path.clone()
+        fail_msg("$path already has machines (pass --force to re-import)")
+        fail Exit { code: 1 }
+    }
+
+    let hosts_toml = path_join(cmux_config_dir(), "hosts.toml")
+    let rebuilt: Vec<Machine> = []
+    let imported: u64 = 0
+    if is_file(hosts_toml) {
+        let machines = match machines_from_hosts_toml(hosts_toml) {
+            .Ok(m) => m,
+            .Err(m) => {
+                fail_msg("Could not read $hosts_toml: $m")
+                fail Exit { code: 2 }
+            },
+        }
+        for machine in move machines {
+            upsert_machine(mut rebuilt, move machine)
+            imported += 1
+        }
+    }
+
+    if rebuilt.is_empty() {
+        let names = local_hostnames()
+        names.sort()
+        let hostname = names.get_cloned(0) ?? ""
+        rebuilt.push(Machine { key: hostname.clone(), host: hostname.clone(), hostname: .None })
+        out("No hosts.toml found; seeded [machines] with this machine ($hostname).")
+    }
+
+    let old_machines = std.mem.replace(mut registry.machines, move rebuilt)
+
+    let remapped: Vec<str> = []
+    let cleared: Vec<str> = []
+    if force {
+        let current_machines = registry.machines.clone()
+        for project in mut registry.projects {
+            let .Some(current) = project.machine.clone() else { continue }
+            if (current_machines.find_index { m => m.key == current }) is .Some(_) {
+                continue
+            }
+            let found: Vec<str> = []
+            for old in old_machines {
+                if old.key == current {
+                    for m in current_machines {
+                        if lower(m.host) == lower(old.host) {
+                            found.push(m.key.clone())
+                        }
+                    }
+                }
+            }
+            if found.len() == 1 {
+                let new = found[0].clone()
+                remapped.push("${project.key}: $current -> $new")
+                project.machine = .Some(new)
+            } else {
+                cleared.push("${project.key}: $current")
+                project.machine = .None
+            }
+        }
+    }
+
+    let home_dir = registry.home_dir()
+    let work_dir = registry.work_dir()
+    if !registry.has_default("tmux") {
+        registry.defaults.push(DefaultValue { key: "tmux", raw: "false", text: .None, flag: .Some(false) })
+    }
+    if !registry.has_default("home_dir") {
+        registry.defaults.push(DefaultValue { key: "home_dir", raw: toml_value_str(home_dir), text: .Some(home_dir.clone()), flag: .None })
+    }
+    if !registry.has_default("work_dir") {
+        registry.defaults.push(DefaultValue { key: "work_dir", raw: toml_value_str(work_dir), text: .Some(work_dir.clone()), flag: .None })
+    }
+
+    save(registry)?
+    if imported > 0 {
+        out("Imported $imported machines from $hosts_toml")
+    }
+    if !remapped.is_empty() {
+        let n = remapped.len()
+        out("Remapped $n project machine reference(s).")
+    }
+    if !cleared.is_empty() {
+        let n = cleared.len()
+        let more = if n > 5 { " ..." } else { "" }
+        let shown = std.text.join(cleared.slice(0, std.num.min(n, 5)), ", ")
+        warn("Cleared removed machine references from $n project(s): $shown$more")
+    }
+    let path = registry.path.clone()
+    out("Wrote $path")
+    out("Next: rename the machine keys if you want shorter ones, then")
+    out("`projects import --dry-run`.")
+}
+
+// -- machines --------------------------------------------------------------------------------
+
+pub fn cmd_machines_list() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let registry = load()?
+    if registry.machines.is_empty() {
+        let path = registry.path.clone()
+        out("No machines configured in $path")
+        return
+    }
+    let keys: Vec<str> = []
+    for m in registry.machines {
+        keys.push(m.key.clone())
+    }
+    keys.sort()
+    for key in keys {
+        let .Some(machine) = registry.find_machine_key(key) else { continue }
+        let marks: Vec<str> = []
+        if machine.is_local() {
+            marks.push("this machine")
+        }
+        if machine.hostname is .Some(h) {
+            marks.push("hostname $h")
+        }
+        let count: u64 = 0
+        for p in registry.projects {
+            if registry.machine(p.machine) is .Some(m) {
+                if m.key == machine.key {
+                    count += 1
+                }
+            }
+        }
+        let plural = if count == 1 { "" } else { "s" }
+        marks.push("$count project$plural")
+        let host = machine.host.clone()
+        let joined = std.text.join(marks, ", ")
+        out("$key  ($host)  [$joined]")
+    }
+}
+
+priv fn reachable(host: str) -> bool needs { std.sys.Process } {
+    let argv: Vec<str> = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host.clone(), "true"]
+    if run_captured(argv, 30) is .Ok(r) {
+        return r.success()
+    }
+    false
+}
+
+pub fn cmd_machines_add(key: str, host: Option<str>, hostname: Option<str>, check: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    if registry.has_machine(key) {
+        fail_msg("$key is already configured")
+        fail Exit { code: 1 }
+    }
+    let machine_host = if host is .Some(h) { h.clone() } else { key.clone() }
+    let machine = Machine { key: key.clone(), host: machine_host, hostname: hostname.clone() }
+    if check && !reachable(machine.host) {
+        let h = machine.host.clone()
+        fail_msg("$h did not answer over ssh; not added (drop --check to add anyway)")
+        fail Exit { code: 1 }
+    }
+    registry.machines.push(machine.clone())
+    save(registry)?
+    let note = if hostname is .Some(h) { " (hostname $h)" } else { "" }
+    let h = machine.host.clone()
+    out("Added $key -> $h$note")
+
+    // Without `hostname`, a Mac whose own hostname differs from its ssh name
+    // is never recognized as local and gets dialed over the network from
+    // itself.
+    if hostname is .None && !machine.is_local() {
+        warn("If $h reports a different hostname to itself, re-add it with --hostname so this machine is skipped when you run there.")
+    }
+}
+
+pub fn cmd_machines_remove(key: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Exit } {
+    let registry = load()?
+    if !registry.has_machine(key) {
+        fail_msg("$key is not configured")
+        fail Exit { code: 1 }
+    }
+    let holders: Vec<str> = []
+    for p in registry.projects {
+        if p.machine == .Some(key.clone()) {
+            holders.push(p.key.clone())
+        }
+    }
+    if !holders.is_empty() {
+        holders.sort()
+        let n = holders.len()
+        let more = if n > 5 { " ..." } else { "" }
+        let shown = std.text.join(holders.slice(0, std.num.min(n, 5)), ", ")
+        fail_msg("$key still holds $n project(s): $shown$more")
+        fail_msg("Move or remove them first.")
+        fail Exit { code: 1 }
+    }
+    registry.remove_machine(key)
+    save(registry)?
+    let path = registry.path.clone()
+    out("Removed $key from $path")
+}

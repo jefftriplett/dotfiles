@@ -75,7 +75,7 @@ directory. The recipe does this, in order:
 | homesick | `gem install homesick`, `homesick symlink` | Links refreshed |
 | Homebrew | `brew bundle install` from `Brewfile.<Hostname>` when it exists, else the generic `Brewfile` | Formulae, casks, and App Store apps |
 | Xcode | `just macos::xcode-bootstrap` | Command line tools, if still missing |
-| mise | `mise install` for go, node, ruby, rust, then `mise reshim` | Language runtimes |
+| mise | `mise install` for go, node, ruby, rust, blood, then `mise reshim` | Language runtimes and the Blood compiler |
 | Python | `just python::bootstrap` | See below |
 
 `python::bootstrap` installs the uv-managed interpreters (3.11 to 3.15), runs
@@ -102,12 +102,12 @@ auth is required. The scripts never type a password.
 
 ## 6. Register the machine
 
-`projects`, `workon`, and `mkproject` are backed by a Rust binary. Build it once
-mise has installed Rust in step 4. The same recipe also installs `homesick-new`.
-See [Rust Rewrites](rust-rewrites.md).
+`projects`, `workon`, and `mkproject` are backed by a Blood binary. Build it once
+mise has installed Blood in step 4. The same recipe also installs `homesick-new`.
+See [Blood Tools](blood-tools.md).
 
 ```shell
-just rust-install     # installs projects and homesick-new to ~/.local/bin
+just blood-install    # installs projects and homesick-new to ~/.local/bin
 ```
 
 The registry lives in `~/Projects/projects.toml`. If this Mac does not have it
@@ -235,10 +235,10 @@ preferences file for that machine instead of a link, with the overlay applied.
 
 ```shell
 python --version            # 3.14.x from ~/.local/bin
-mise ls                     # go, node, ruby, rust present
+mise ls                     # go, node, ruby, rust, blood present
 just --list                 # recipes resolve
 tmux-remote-ls              # the other Macs answer
-command -v projects         # ~/.local/bin/projects, the Rust build
+command -v projects         # ~/.local/bin/projects, the Blood build
 homesick-new show-path      # prints ~/.homesick/repos/dotfiles
 workon                      # lists registered projects
 just lint                   # every hook passes

@@ -1,7 +1,7 @@
 # workon-archive - the original bash workon/mkproject, kept for comparison
 #
 # Superseded by ~/.bashrc.d/61-workon.bash, whose `workon` and `mkproject`
-# are thin wrappers around the Rust `projects` (rust/projects in the dotfiles
+# are thin wrappers around the Blood `projects` (blood/projects in the dotfiles
 # repo). This file keeps the old versions reachable as `workon-archive` and
 # `mkproject-archive`, still backed by the Python ~/bin/projects-archive. Both
 # read and write the same ~/Projects/projects.toml.

@@ -1,0 +1,200 @@
+namespace projects
+
+// -- util (ported from util.rs) ------------------------------------------------------
+
+test "quote matches shlex" {
+    assert quote("") == "''"
+    assert quote("plain-name_1.2") == "plain-name_1.2"
+    assert quote("~/Projects") == "'~/Projects'"
+    assert quote("has space") == "'has space'"
+    assert quote("it's") == "'it'\"'\"'s'"
+    assert quote("a=b:c,d@e%f+g") == "a=b:c,d@e%f+g"
+}
+
+test "split handles quotes" {
+    let a: Vec<str> = ["code", "--wait"]
+    assert split("code --wait") == a
+    let b: Vec<str> = ["my editor", "-w"]
+    assert split("'my editor' -w") == b
+    let c: Vec<str> = ["a b c"]
+    assert split(r#""a b"\ c"#) == c
+}
+
+test "slug replaces separators" {
+    assert session_slug("thumb.im") == "thumb-im"
+    assert session_slug("a:b c.d") == "a-b-c-d"
+}
+
+test "remote path expands over there" {
+    assert remote_path_expr("~") == "\"$$HOME\""
+    assert remote_path_expr("~/Projects/x y") == "\"$$HOME\"/'Projects/x y'"
+    assert remote_path_expr("/opt/app") == "/opt/app"
+}
+
+test "validate rejects relative" {
+    assert validate_path("~/x", "p") is .Ok(_)
+    assert validate_path("/x", "p") is .Ok(_)
+    assert validate_path("x", "p") is .Err(_)
+    assert validate_path("  ", "p") is .Err(_)
+}
+
+// -- registry (ported from registry.rs) ------------------------------------------------
+
+priv fn sample_registry_text() -> str {
+    "# header comment\n\n[defaults]\nhome_dir = \"~/Projects\"\nwork_dir = \"~/Work\"\n\n[machines.mini]\nhost = \"mac-mini-pro-2023\"\n\n[projects.\"thumb.im\"]\npath = \"~/Projects/thumb.im\" # keep me\n\n[projects.alpha]\nmachine = \"mini\"\npath = \"~/Projects/alpha\"\ntmux = true\n"
+}
+
+/// A fresh registry file holding `text`, in the temp directory.
+priv fn sample_file(text: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let pid = std.sys.Process.pid()
+    let path = path_join(base, "projects-test-$pid-$name.toml")
+    assert write_atomic(path, text) is .Ok(_)
+    path
+}
+
+test "project lookup falls back to slug" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let path = sample_file(sample_registry_text(), "t1")
+        let loaded = Registry.load(path)
+        let _ = try std.sys.Fs.remove(path)
+        let .Ok(registry) = loaded else { assert false; return }
+        let .Some(found) = registry.project("thumb-im") else { assert false; return }
+        assert found.key == "thumb.im"
+        assert registry.project("nope") is .None
+    }
+}
+
+test "machine lookup by host" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let path = sample_file(sample_registry_text(), "t2")
+        let loaded = Registry.load(path)
+        let _ = try std.sys.Fs.remove(path)
+        let .Ok(registry) = loaded else { assert false; return }
+        let .Some(m) = registry.machine(.Some("MAC-MINI-PRO-2023")) else { assert false; return }
+        assert m.key == "mini"
+        assert registry.machine(.Some("")) is .None
+    }
+}
+
+test "tmux attach matches python" {
+    assert tmux_attach_command("a b", "\"$$HOME\"/x", true) == "cd \"$$HOME\"/x && tmux new-session -A -s 'a b' -c \"$$HOME\"/x"
+    assert tmux_attach_command("s", "/x", false) == "cd /x && exec bash -l"
+}
+
+test "save round trips and sorts" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let path = sample_file(sample_registry_text(), "t3")
+        let loaded = Registry.load(path)
+        let .Ok(registry) = loaded else { assert false; return }
+        registry.put_project(Project { key: "aaa", path: "~/Projects/aaa" })
+        assert registry.save() is .Ok(_)
+        let text = std.sys.Fs.read_text(path)?
+        let again = Registry.load(path)
+        let _ = try std.sys.Fs.remove(path)
+        let aaa = text.find("[projects.aaa]") ?? std.u64.MAX
+        let alpha = text.find("[projects.alpha]") ?? std.u64.MAX
+        let thumb = text.find("[projects.\"thumb.im\"]") ?? std.u64.MAX
+        assert thumb != std.u64.MAX
+        assert aaa < alpha && alpha < thumb
+        assert text.starts_with("# header comment")
+        assert text.contains("# keep me")
+        let .Ok(reloaded) = again else { assert false; return }
+        assert reloaded.projects.len() == 3
+    }
+}
+
+test "unknown machine is an error" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let path = sample_file("[projects.x]\nmachine = \"gone\"\npath = \"~/x\"\n", "t4")
+        let loaded = Registry.load(path)
+        let _ = try std.sys.Fs.remove(path)
+        let .Err(message) = loaded else { assert false; return }
+        assert message.contains("x -> gone")
+    }
+}
+
+// -- import (ported from import.rs) --------------------------------------------------------
+
+test "project under root takes first component" {
+    assert project_under_root("/Users/x/Projects/django-news.com/django-news.com-git", "~/Projects") == .Some("django-news.com")
+    assert project_under_root("/Users/x/Projects/", "~/Projects") is .None
+    assert project_under_root("/Users/x/elsewhere", "~/Projects") is .None
+}
+
+test "hint key drops git suffix" {
+    assert hint_key("djangotv.com-git") == "djangotv-com"
+    assert hint_key("djangotv.com") == "djangotv-com"
+}
+
+// -- tmux (ported from tmux.rs) ---------------------------------------------------------------
+
+test "parses and skips noise" {
+    let text = "Last login: whenever\nmain\u{1f}1\u{1f}/Users/x/p\u{1f}3\nbad\u{1f}x\u{1f}/p\u{1f}1\n"
+    let sessions = parse_sessions(text)
+    assert sessions.len() == 1
+    assert sessions[0].name == "main"
+    assert sessions[0].is_attached()
+    assert sessions[0].windows == 3
+}
+
+test "base title strips every mosh prefix" {
+    let ws = Workspace { title: "[mosh] [mosh] thumb.im", cwd: "~", host: .None, session: .None }
+    assert ws.base_title() == "thumb.im"
+    assert ws.session_name() == "thumb-im"
+}
+
+// -- the command line (Blood only: clap is a library in Rust) ----------------------------------
+
+test "u64 parsing matches Rust" {
+    assert parse_u64("5") == .Ok(5)
+    assert parse_u64("+5") == .Ok(5)
+    assert parse_u64("") == .Err("cannot parse integer from empty string")
+    assert parse_u64("-1") == .Err("invalid digit found in string")
+    assert parse_u64("+") == .Err("invalid digit found in string")
+    assert parse_u64("18446744073709551615") == .Ok(std.u64.MAX)
+    assert parse_u64("18446744073709551616") == .Err("number too large to fit in target type")
+}
+
+test "did you mean ranks like clap" {
+    let longs: Vec<str> = ["machine", "path", "work", "session", "tmux", "no-tmux", "description", "force", "help"]
+    let found = did_you_mean("forc", longs)
+    assert found[found.len() - 1] == "force"
+    let subs: Vec<str> = ["list", "add", "set"]
+    let close = did_you_mean("lst", subs)
+    assert close.len() == 1
+    assert close[0] == "list"
+    assert jaro("", "") == 1.0
+    assert jaro("abc", "") == 0.0
+}
+
+test "parse args reads values and flags" {
+    let argv: Vec<str> = ["add", "x", "-wm=mini", "--tmux", "--no-tmux", "-d", "it"]
+    let .Ok(parsed) = parse_args(argv) else { assert false; return }
+    assert parsed.path == "add"
+    assert parsed.one("name") == .Some("x")
+    assert parsed.one("machine") == .Some("mini")
+    assert parsed.flag("work")
+    assert parsed.tmux() == .Some(false)
+    assert parsed.one("description") == .Some("it")
+}
+
+test "parse args keeps workon words verbatim" {
+    let argv: Vec<str> = ["workon", "--", "--x", "-h", "--", "y"]
+    let .Ok(parsed) = parse_args(argv) else { assert false; return }
+    let want: Vec<str> = ["--x", "-h", "--", "y"]
+    assert parsed.many("args") == want
+}
+
+test "parse args errors like clap" {
+    let argv: Vec<str> = ["add", "x", "--forc"]
+    let .Err(.Error { text }) = parse_args(argv) else { assert false; return }
+    assert strip_ansi(text) == "error: unexpected argument '--forc' found\n\n  tip: a similar argument exists: '--force'\n\nUsage: projects add --force <NAME>\n\nFor more information, try '--help'.\n"
+    let missing: Vec<str> = ["add", "-w"]
+    let .Err(.Error { text }) = parse_args(missing) else { assert false; return }
+    assert strip_ansi(text) == "error: the following required arguments were not provided:\n  <NAME>\n\nUsage: projects add --work <NAME>\n\nFor more information, try '--help'.\n"
+}
+
+test "serde json escapes" {
+    assert json_string("a\"b\\c\n\u{1}") == "\"a\\\"b\\\\c\\n\\u0001\""
+}

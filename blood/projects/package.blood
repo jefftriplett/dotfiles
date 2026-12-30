@@ -1,0 +1,7 @@
+Package {
+    name: "projects"
+    version: "0.1.0"
+    entry: "projects.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "toml", source: .Blood }]
+}

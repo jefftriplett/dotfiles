@@ -1,0 +1,95 @@
+/// The hand-written parser gives the results and errors clap gave.
+namespace homesick_new
+
+fn parsed(argv: Vec<str>) -> Parsed {
+    match parse(argv) {
+        .Run { parsed } => parsed,
+        .Print { text, .. } => Parsed { global: Global {}, cmd: "PRINT: $text", args: [] },
+    }
+}
+
+fn printed(argv: Vec<str>) -> (str, u8) {
+    match parse(argv) {
+        .Print { text, code, .. } => (text, code),
+        .Run { parsed } => ("RUN ${parsed.cmd}", 255u8),
+    }
+}
+
+test "global options go before or after the subcommand" {
+    let p = parsed(["-q", "link", "--dir", "/r", "-n"])
+    assert p.cmd == "link"
+    assert p.global.quiet
+    assert p.global.pretend
+    assert p.global.dir == .Some("/r")
+    let q = parsed(["--dir=/x", "--target", "/t", "show-path", "-dy"])
+    assert q.cmd == "show_path"
+    assert q.global.dir == .Some("y")
+    assert q.global.target == .Some("/t")
+}
+
+test "aliases resolve" {
+    assert parsed(["symlink"]).cmd == "link"
+    assert parsed(["--pretend", "show_path", "-p"]).global.pretend
+}
+
+test "exec takes the rest verbatim" {
+    let p = parsed(["exec", "-f", "ls", "-la", "--force"])
+    assert p.global.force
+    assert p.args == ["ls", "-la", "--force"]
+    let q = parsed(["exec", "-x", "foo"])
+    assert q.args == ["-x", "foo"]
+}
+
+test "force and skip conflict on the same side" {
+    let (text, code) = printed(["-s", "-f", "link"])
+    assert code == 2
+    assert text.starts_with("error: the argument '--skip' cannot be used with '--force'\n\nUsage: homesick-new --skip <COMMAND>\n")
+    let (t2, _) = printed(["track", "-f", "-s", "a"])
+    assert t2.contains("Usage: homesick-new track --force <FILE>\n")
+}
+
+test "force and skip conflict across the subcommand" {
+    let (text, code) = printed(["-f", "link", "-s"])
+    assert code == 2
+    assert text.starts_with("error: the argument '--force' cannot be used with '--skip'\n")
+    let (t2, c2) = printed(["-s", "link", "--force"])
+    assert c2 == 2
+    assert t2.starts_with("error: the argument '--skip' cannot be used with '--force'\n")
+}
+
+test "usage errors" {
+    let (a, c) = printed(["bogus"])
+    assert c == 2
+    assert a == "error: unrecognized subcommand 'bogus'\n\nUsage: homesick-new [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+    let (b, _) = printed(["link", "--bogus"])
+    assert b.contains("  tip: to pass '--bogus' as a value, use '-- --bogus'\n")
+    let (d, _) = printed(["status", "x"])
+    assert d.starts_with("error: unexpected argument 'x' found\n\nUsage: homesick-new status [OPTIONS]\n")
+    let (e, _) = printed(["clone"])
+    assert e.starts_with("error: the following required arguments were not provided:\n  <URI>\n\nUsage: homesick-new clone <URI>\n")
+    let (f, _) = printed(["link", "-d"])
+    assert f == "error: a value is required for '--dir <PATH>' but none was supplied\n\nFor more information, try '--help'.\n"
+    let (g, _) = printed(["link", "--version"])
+    assert g.starts_with("error: unexpected argument '--version' found\n")
+}
+
+test "help and version" {
+    let (v, vc) = printed(["--version", "link"])
+    assert v == "homesick-new 0.1.0\n"
+    assert vc == 0
+    let (h, hc) = printed(["help", "link"])
+    assert hc == 0
+    assert h.starts_with("Symlink every dotfile into $$HOME\n\nUsage: homesick-new link [OPTIONS]\n")
+    let (bare, bc) = printed([])
+    assert bc == 2
+    assert bare.starts_with("Symlink a dotfiles repo into $$HOME")
+}
+
+test "an option twice on one side is refused" {
+    let (a, c) = printed(["-n", "--dry-run", "show_path"])
+    assert c == 2
+    assert a == "error: the argument '--dry-run' cannot be used multiple times\n\nUsage: homesick-new [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+    let (b, _) = printed(["show_path", "--target", "a", "--target=b"])
+    assert b.starts_with("error: the argument '--target <PATH>' cannot be used multiple times\n\nUsage: homesick-new show_path [OPTIONS]\n")
+    assert parsed(["-f", "show_path", "-f"]).global.force
+}

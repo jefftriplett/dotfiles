@@ -1,0 +1,776 @@
+/// The project registry in ~/Projects/projects.toml.
+///
+/// A port of ~/bin/_projects.py. The registry answers one question: given a
+/// project name, which machine is it on, where does it live there, and what
+/// tmux session holds it. The file format is unchanged, so this and the
+/// Python `projects-archive` can read and write the same registry side by side.
+namespace projects
+
+pub fn new_file_header() -> str {
+    let text = """
+# Project registry: which machine each project lives on, and where.
+#
+# Read by `projects`, `workon`, and `mkproject`, and by the
+# cmux-*/tmux-remote-* scripts for the machine list.
+#
+# [machines.<key>]  key is the short name you type; `host` must be resolvable
+#                   by ssh (Tailscale MagicDNS or a ~/.ssh/config Host entry).
+#                   `hostname` is that machine's own `hostname` output, needed
+#                   only when it differs from the ssh name -- without it, the
+#                   machine does not recognize itself and tries to mosh home.
+#
+# [defaults]        `tmux` toggles attaching a tmux session, and is off unless
+#                   set -- a project gets one because it asked, not because it
+#                   did not object. `home_dir` and `work_dir` are the roots new
+#                   projects land under, which `--work` picks between. Nothing
+#                   here names a machine: an owner is recorded from evidence or
+#                   not at all.
+#
+# [projects.<key>]  `path` is the project directory. Everything else is
+#                   optional: `machine` names a [machines] key, and leaving it
+#                   out means the project is wherever you are -- which is the
+#                   honest answer for a Syncthing-mirrored directory nobody has
+#                   said otherwise about. `tmux_path` is the checkout inside it
+#                   the session actually runs in, `tmux_session` the session
+#                   name (defaults to the key), and `tmux` overrides [defaults].
+"""
+    "$text\n"
+}
+
+/// ~/Projects/projects.toml, or $PROJECTS_TOML for a single run or for tests.
+pub fn registry_path() -> Result<str, str> needs { std.sys.Env } {
+    let raw = std.sys.Env.var("PROJECTS_TOML") ?? ""
+    let value = raw.trim()
+    if value.is_empty() {
+        return .Ok(path_join(path_join(home(), "Projects"), "projects.toml"))
+    }
+    if validate_path(value, "PROJECTS_TOML") is .Err(e) {
+        return .Err(e)
+    }
+    .Ok(expand(value))
+}
+
+/// The parent directory of a path, or "." for a bare name.
+pub fn parent_dir(path: str) -> str {
+    let at = path.rfind("/") ?? std.u64.MAX
+    if at == std.u64.MAX {
+        return "."
+    }
+    if at == 0 {
+        return "/"
+    }
+    path[0..at].clone()
+}
+
+pub fn file_name(path: str) -> str {
+    let at = path.rfind("/") ?? std.u64.MAX
+    if at == std.u64.MAX {
+        return path.clone()
+    }
+    path[at + 1..path.len()].clone()
+}
+
+/// Serialize a complete registry load-modify-save transaction. Same lock file
+/// as the Python side, so the two implementations exclude each other too.
+pub fn acquire_lock(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = parent_dir(path)
+    std.sys.Fs.make_dir_all(parent)?
+    let name = file_name(path)
+    let lock_path = path_join(parent, ".$name.lock")
+    let fd = std.sys.Fs.open(lock_path, std.sys.OpenHow.ReadWriteCreate)?
+    let locked = try std.sys.Fs.lock(fd, std.os.FlockMode.Exclusive)
+    if locked is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail e
+    }
+    fd
+}
+
+@derive(Eq)
+pub struct Machine { key: str, host: str, hostname: Option<str> }
+
+priv fn first_label(name: str) -> str {
+    lower(first_part(name, "."))
+}
+
+/// Every spelling that should resolve to this machine on the CLI.
+priv fn Machine.lookup_names(m: Machine) -> Vec<str> {
+    [lower(m.key), lower(m.host), first_label(m.host)]
+}
+
+/// Names this machine would call itself. Deliberately excludes `key`: a
+/// short key like "mini" must not match a hostname that looks like it.
+priv fn Machine.local_names(m: Machine) -> Vec<str> {
+    let names: Vec<str> = [lower(m.host), first_label(m.host)]
+    if m.hostname is .Some(h) {
+        names.push(lower(h))
+        names.push(first_label(h))
+    }
+    names
+}
+
+pub fn Machine.is_local(m: Machine) -> bool needs { std.sys.Env } {
+    let here = local_hostnames()
+    for name in m.local_names() {
+        if here.contains(name) {
+            return true
+        }
+    }
+    false
+}
+
+@derive(Eq)
+pub struct Project {
+    key: str,
+    machine: Option<str> = .None,
+    path: str = "",
+    tmux: Option<bool> = .None,
+    session: Option<str> = .None,
+    tmux_path: Option<str> = .None,
+    description: Option<str> = .None,
+}
+
+pub fn Project.validate(p: Project) -> Result<(), str> {
+    if validate_path(p.path, "project path") is .Err(e) {
+        return .Err(e)
+    }
+    if p.tmux_path is .Some(tp) {
+        if validate_path(tp, "project tmux_path") is .Err(e) {
+            return .Err(e)
+        }
+    }
+    .Ok(())
+}
+
+/// Where to actually land: `tmux_path` when set, otherwise `path`.
+pub fn Project.workdir(p: Project) -> str {
+    if p.tmux_path is .Some(tp) {
+        return tp.clone()
+    }
+    p.path.clone()
+}
+
+/// An explicit session is used verbatim; a key-derived one is slugified.
+pub fn Project.session_name(p: Project) -> str {
+    if p.session is .Some(s) {
+        if !s.is_empty() {
+            return s.clone()
+        }
+    }
+    session_slug(p.key)
+}
+
+/// The managed fields, in the order they are written.
+priv fn Project.to_values(p: Project) -> Vec<TomlSet> {
+    let values: Vec<TomlSet> = []
+    if p.machine is .Some(m) {
+        values.push(TomlSet { key: "machine", raw: toml_value_str(m) })
+    }
+    values.push(TomlSet { key: "path", raw: toml_value_str(p.path) })
+    if p.tmux is .Some(t) {
+        values.push(TomlSet { key: "tmux", raw: toml_bool(t) })
+    }
+    // Written only when the session really runs somewhere other than the
+    // project directory.
+    if p.tmux_path is .Some(tp) {
+        if !tp.is_empty() && tp != p.path {
+            values.push(TomlSet { key: "tmux_path", raw: toml_value_str(tp) })
+        }
+    }
+    if p.session is .Some(s) {
+        if !s.is_empty() {
+            values.push(TomlSet { key: "tmux_session", raw: toml_value_str(s) })
+        }
+    }
+    if p.description is .Some(d) {
+        if !d.is_empty() {
+            values.push(TomlSet { key: "description", raw: toml_value_str(d) })
+        }
+    }
+    values
+}
+
+/// How to reach a project: everything workon needs to act.
+pub struct Plan {
+    project: Project,
+    machine: Option<Machine>,
+    local: bool,
+    /// Where to land -- the project's tmux_path when it has one, else its path.
+    path: str,
+    /// The project directory itself, kept for display.
+    project_path: str,
+    session: str,
+    tmux: bool,
+    argv: Vec<str>,
+}
+
+pub fn Plan.nested(p: Plan) -> bool {
+    p.path != p.project_path
+}
+
+/// The shell command that lands you in `path`, in a tmux session or not.
+/// Must match tmux_attach_command() in ~/bin/_cmux.py, which cmux uses to open
+/// the same projects -- `path` arrives already quoted.
+pub fn tmux_attach_command(session: str, path: str, tmux: bool) -> str {
+    if !tmux {
+        return "cd $path && exec bash -l"
+    }
+    let s = quote(session)
+    "cd $path && tmux new-session -A -s $s -c $path"
+}
+
+/// One `[defaults]` value: its key, the TOML text it was written as, and
+/// what it holds when that is a string or a boolean.
+pub struct DefaultValue { key: str, raw: str, text: Option<str>, flag: Option<bool> }
+
+pub struct Registry {
+    path: str,
+    machines: Vec<Machine>,
+    defaults: Vec<DefaultValue>,
+    projects: Vec<Project>,
+}
+
+pub fn Registry.empty(path: str) -> Registry {
+    Registry { path: path.clone(), machines: [], defaults: [], projects: [] }
+}
+
+/// toml_edit's error text: the position and line, then the message.
+pub fn toml_error_text(text: str, line: u64, col: u64, msg: str) -> str {
+    let lines = text.split("\n")
+    let content = if line >= 1 && line - 1 < lines.len() { lines[line - 1].clone() } else { "" }
+    let gutter = "$line".len()
+    let bar = " ".repeat(gutter + 1)
+    let caret = " ".repeat(col)
+    "TOML parse error at line $line, column $col\n$bar|\n$line | $content\n$bar|$caret^\n$msg"
+}
+
+priv fn entries_of(v: toml.Value) -> Option<Vec<toml.Entry>> {
+    if v is .Table { entries } {
+        return .Some(entries.clone())
+    }
+    .None
+}
+
+priv fn get_entry(entries: Vec<toml.Entry>, key: str) -> Option<toml.Value> {
+    for e in entries {
+        if e.key == key {
+            return .Some(e.value.clone())
+        }
+    }
+    .None
+}
+
+priv fn get_str(entries: Vec<toml.Entry>, key: str, context: str) -> Result<Option<str>, str> {
+    if get_entry(entries, key) is .Some(v) {
+        if v is .Str { v } {
+            return .Ok(.Some(v.clone()))
+        }
+        return .Err("$context.$key must be a string")
+    }
+    .Ok(.None)
+}
+
+priv fn get_bool(entries: Vec<toml.Entry>, key: str, context: str) -> Result<Option<bool>, str> {
+    if get_entry(entries, key) is .Some(v) {
+        if v is .Bool { v } {
+            return .Ok(.Some(v))
+        }
+        return .Err("$context.$key must be a boolean")
+    }
+    .Ok(.None)
+}
+
+/// The machines, projects, and defaults out of a parsed document.
+priv fn registry_from(path: str, value: toml.Value, doc: TomlDoc) -> Result<Registry, str> {
+    let registry = Registry.empty(path)
+    let .Some(root) = entries_of(value) else { return .Ok(registry) }
+
+    if get_entry(root, "machines") is .Some(item) {
+        let .Some(table) = entries_of(item) else { return .Err("machines must be a table") }
+        for e in table {
+            let key = e.key.clone()
+            let .Some(entry) = entries_of(e.value) else { return .Err("machines.$key must be a table") }
+            let context = "machines.$key"
+            let host = match get_str(entry, "host", context) {
+                .Ok(h) => h ?? key.clone(),
+                .Err(m) => return .Err(m),
+            }
+            let hostname = match get_str(entry, "hostname", context) {
+                .Ok(h) => h,
+                .Err(m) => return .Err(m),
+            }
+            registry.machines.push(Machine { key, host, hostname })
+        }
+    }
+
+    if get_entry(root, "projects") is .Some(item) {
+        let .Some(table) = entries_of(item) else { return .Err("projects must be a table") }
+        for e in table {
+            let key = e.key.clone()
+            let .Some(entry) = entries_of(e.value) else { return .Err("projects.$key must be a table") }
+            let context = "projects.$key"
+            // "session" is accepted as a spelling of "tmux_session" so an
+            // entry copied out of a cmux session dump drops straight in.
+            let session = match get_str(entry, "tmux_session", context) {
+                .Ok(s) => s,
+                .Err(m) => return .Err(m),
+            }
+            if session is .None {
+                session = match get_str(entry, "session", context) {
+                    .Ok(s) => s,
+                    .Err(m) => return .Err(m),
+                }
+            }
+            let machine = match get_str(entry, "machine", context) { .Ok(v) => v, .Err(m) => return .Err(m) }
+            let project_path = match get_str(entry, "path", context) { .Ok(v) => v ?? "", .Err(m) => return .Err(m) }
+            let tmux = match get_bool(entry, "tmux", context) { .Ok(v) => v, .Err(m) => return .Err(m) }
+            let tmux_path = match get_str(entry, "tmux_path", context) { .Ok(v) => v, .Err(m) => return .Err(m) }
+            let description = match get_str(entry, "description", context) { .Ok(v) => v, .Err(m) => return .Err(m) }
+            let project = Project { key, machine, path: project_path, tmux, session, tmux_path, description }
+            if project.validate() is .Err(m) {
+                return .Err(m)
+            }
+            registry.projects.push(project)
+        }
+    }
+
+    if get_entry(root, "defaults") is .Some(item) {
+        let .Some(table) = entries_of(item) else { return .Err("defaults must be a table") }
+        let defaults_path: Vec<str> = ["defaults"]
+        let kvs = doc.section_kvs(defaults_path)
+        for e in table {
+            // Only plain values: a [defaults.sub] table is not a default.
+            let raw = ""
+            let found = false
+            for kv in kvs {
+                if !kv.dotted && kv.key == e.key {
+                    raw = kv.val_raw.clone()
+                    found = true
+                }
+            }
+            if !found {
+                if e.value is .Table { .. } {
+                    continue
+                }
+                raw = encode_value(e.value)
+            }
+            let text: Option<str> = if e.value is .Str { v } { .Some(v.clone()) } else { .None }
+            let flag: Option<bool> = if e.value is .Bool { v } { .Some(v) } else { .None }
+            registry.defaults.push(DefaultValue { key: e.key.clone(), raw, text, flag })
+        }
+        for field in ["home_dir", "work_dir"] {
+            for d in registry.defaults {
+                if d.key == field {
+                    let .Some(text) = d.text else { return .Err("defaults.$field must be a string") }
+                    if validate_path(text, "defaults.$field") is .Err(m) {
+                        return .Err(m)
+                    }
+                }
+            }
+        }
+    }
+
+    let unknown: Vec<str> = []
+    for p in registry.projects {
+        if p.machine is .Some(m) {
+            if !registry.has_machine(m) {
+                unknown.push("${p.key} -> $m")
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        unknown.sort()
+        let joined = std.text.join(unknown, ", ")
+        return .Err("projects reference unknown machines: $joined")
+    }
+    .Ok(registry)
+}
+
+/// A value's TOML text, for the rare default the scanner did not see.
+priv fn encode_value(value: toml.Value) -> str {
+    match value {
+        .Str { v } => toml_value_str(v),
+        .Bool { v } => toml_bool(v),
+        .Int { v } => "$v",
+        .Float { v } => "$v",
+        .DateTime { raw, .. } => raw.clone(),
+        _ => "{}",
+    }
+}
+
+/// fs::read_to_string, with Rust's error text.
+pub fn read_file_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let bytes = try std.sys.Fs.read(path)
+    let raw = match bytes {
+        .Ok(b) => b,
+        .Err(e) => return .Err(io_message(e)),
+    }
+    let decoded = try std.text.from_utf8(raw)
+    match decoded {
+        .Ok(t) => .Ok(t),
+        .Err(_) => .Err("stream did not contain valid UTF-8"),
+    }
+}
+
+/// Read and parse a TOML file, with toml_edit-style errors.
+pub fn parse_toml_file(path: str) -> Result<toml.Value, str> needs { std.sys.Fs } {
+    let text = match read_file_text(path) {
+        .Ok(t) => t,
+        .Err(m) => return .Err(m),
+    }
+    let parsed = try toml.parse(text)
+    match parsed {
+        .Ok(v) => .Ok(v),
+        .Err(e) => .Err(toml_error_text(text, e.line, e.col, e.msg)),
+    }
+}
+
+/// Read the registry. A missing file is an empty registry, not an error.
+pub fn Registry.load(path: str) -> Result<Registry, str> needs { std.sys.Fs } {
+    if !is_file(path) {
+        return .Ok(Registry.empty(path))
+    }
+    let text = match read_file_text(path) {
+        .Ok(t) => t,
+        .Err(m) => return .Err(m),
+    }
+    let parsed = try toml.parse(text)
+    let value = match parsed {
+        .Ok(v) => v,
+        .Err(e) => return .Err(toml_error_text(text, e.line, e.col, e.msg).trim_end()),
+    }
+    let scanned = try TomlDoc.parse(text)
+    let doc = match scanned {
+        .Ok(d) => d,
+        .Err(e) => return .Err(e.msg.clone()),
+    }
+    registry_from(path, value, doc)
+}
+
+/// Rewrite the file, preserving comments.
+///
+/// Re-reads the file and edits it in place rather than serializing from
+/// scratch: the file carries the header explaining what each table is
+/// for, and entries can carry comments of their own.
+pub fn Registry.save(r: Registry) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let is_new = !is_file(r.path)
+    let doc = TomlDoc.empty()
+    if !is_new {
+        let text = match read_file_text(r.path) {
+            .Ok(t) => t,
+            .Err(m) => return .Err(m),
+        }
+        let parsed = try toml.parse(text)
+        if parsed is .Err(e) {
+            return .Err(toml_error_text(text, e.line, e.col, e.msg))
+        }
+        let scanned = try TomlDoc.parse(text)
+        doc = match scanned {
+            .Ok(d) => d,
+            .Err(e) => return .Err(e.msg.clone()),
+        }
+    }
+
+    let tables: Vec<TomlTable> = []
+
+    let machine_keys: Vec<str> = []
+    for m in r.machines {
+        machine_keys.push(m.key.clone())
+    }
+    machine_keys.sort()
+    let machine_sections: Vec<TomlSection> = []
+    for key in machine_keys {
+        let .Some(m) = r.find_machine_key(key) else { continue }
+        let values: Vec<TomlSet> = [TomlSet { key: "host", raw: toml_value_str(m.host) }]
+        if m.hostname is .Some(h) {
+            values.push(TomlSet { key: "hostname", raw: toml_value_str(h) })
+        }
+        machine_sections.push(rebuilt_entry(doc, "machines", key, values))
+    }
+    tables.push(TomlTable { name: "machines", sections: machine_sections })
+
+    if !r.defaults.is_empty() {
+        let keys: Vec<str> = []
+        for d in r.defaults {
+            keys.push(d.key.clone())
+        }
+        keys.sort()
+        let values: Vec<TomlSet> = []
+        for key in keys {
+            for d in r.defaults {
+                if d.key == key {
+                    values.push(TomlSet { key: key.clone(), raw: d.raw.clone() })
+                }
+            }
+        }
+        let path: Vec<str> = ["defaults"]
+        let raws: Vec<str> = [toml_key_str("defaults")]
+        let section = if doc.find_section(path) is .Some(i) {
+            let old = doc.sections[i]
+            TomlSection { has_decor: true, prefix: old.prefix.clone(), suffix: old.suffix.clone(), keys_raw: raws, keys: path, is_array: false, kvs: update_kvs(old.kvs, values) }
+        } else {
+            TomlSection { has_decor: false, prefix: "", suffix: "", keys_raw: raws, keys: path, is_array: false, kvs: update_kvs([], values) }
+        }
+        tables.push(TomlTable { name: "defaults", sections: [section] })
+    }
+
+    let project_keys: Vec<str> = []
+    for p in r.projects {
+        project_keys.push(p.key.clone())
+    }
+    project_keys.sort()
+    let project_sections: Vec<TomlSection> = []
+    for key in project_keys {
+        let .Some(p) = r.find_project_key(key) else { continue }
+        project_sections.push(rebuilt_entry(doc, "projects", key, p.to_values()))
+    }
+    tables.push(TomlTable { name: "projects", sections: project_sections })
+
+    let content = doc.replace_tables(tables).render()
+    if is_new {
+        let header = new_file_header()
+        content = "$header\n$content"
+    }
+    write_atomic(r.path, content)
+}
+
+/// Replace a file's contents in one step: a unique temp file beside the
+/// destination, fsynced, then renamed over it. Keeps the file's mode, and
+/// writes a new file 0600.
+pub fn write_atomic(path: str, content: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let parent = parent_dir(path)
+    let made = try std.sys.Fs.make_dir_all(parent)
+    if made is .Err(e) {
+        return .Err(io_message(e))
+    }
+    let mode: u32 = 384
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if st is .Ok(s) {
+        mode = s.mode.to_u32() & 511
+    }
+    let name = file_name(path)
+    let pid = std.sys.Process.pid()
+    let tmp = path_join(parent, ".$name.$pid.tmp")
+    let written = try write_new_file(tmp, content, mode)
+    if written is .Err(e) {
+        return .Err(discard_temp(tmp, io_message(e)))
+    }
+    let renamed = try std.sys.Fs.rename(tmp, path)
+    if renamed is .Err(e) {
+        return .Err(discard_temp(tmp, io_message(e)))
+    }
+    .Ok(())
+}
+
+/// Remove a temp file after a failed save; the save's error is the message,
+/// with the temp file named when it could not be removed either.
+priv fn discard_temp(tmp: str, message: str) -> str needs { std.sys.Fs } {
+    let removed = try std.sys.Fs.remove(tmp)
+    match removed {
+        .Ok(_) => message.clone(),
+        .Err(e) => "$message (and could not remove $tmp: ${io_message(e)})",
+    }
+}
+
+priv fn write_new_file(path: str, content: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), std.sys.OpenHow.CreateNew, mode)?
+    let wrote = try std.sys.Fs.write_all(fd, std.bytes.of_str(content))
+    let synced = try std.sys.Fs.sync(fd, std.os.SyncMode.Stable)
+    std.sys.Fs.close(move fd)?
+    if wrote is .Err(e) {
+        fail e
+    }
+    if synced is .Err(e) {
+        fail e
+    }
+}
+
+// -- lookup ------------------------------------------------------------------
+
+pub fn Registry.has_machine(r: Registry, key: str) -> bool {
+    for m in r.machines {
+        if m.key == key {
+            return true
+        }
+    }
+    false
+}
+
+pub fn Registry.find_machine_key(r: Registry, key: str) -> Option<Machine> {
+    for m in r.machines {
+        if m.key == key {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+pub fn Registry.find_project_key(r: Registry, key: str) -> Option<Project> {
+    for p in r.projects {
+        if p.key == key {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+pub fn Registry.has_project(r: Registry, key: str) -> bool {
+    r.find_project_key(key) is .Some(_)
+}
+
+/// IndexMap::insert: replace in place, or append.
+pub fn Registry.put_project(mut r: Registry, move project: Project) {
+    for p in mut r.projects {
+        if p.key == project.key {
+            p.machine = project.machine.clone()
+            p.path = project.path.clone()
+            p.tmux = project.tmux
+            p.session = project.session.clone()
+            p.tmux_path = project.tmux_path.clone()
+            p.description = project.description.clone()
+            return
+        }
+    }
+    r.projects.push(project)
+}
+
+/// IndexMap::shift_remove.
+pub fn Registry.remove_project(mut r: Registry, key: str) {
+    let .Some(i) = r.projects.find_index { p => p.key == key } else { return }
+    let _ = r.projects.remove(i) ?? Project { key: "" }
+}
+
+pub fn Registry.remove_machine(mut r: Registry, key: str) {
+    let .Some(i) = r.machines.find_index { m => m.key == key } else { return }
+    let _ = r.machines.remove(i) ?? Machine { key: "", host: "", hostname: .None }
+}
+
+/// Resolve a machine by key, ssh name, or short ssh name.
+pub fn Registry.machine(r: Registry, name: Option<str>) -> Option<Machine> {
+    let .Some(wanted_raw) = name else { return .None }
+    if wanted_raw.is_empty() {
+        return .None
+    }
+    if r.find_machine_key(wanted_raw) is .Some(m) {
+        return .Some(m)
+    }
+    let wanted = lower(wanted_raw)
+    for m in r.machines {
+        if m.lookup_names().contains(wanted) {
+            return .Some(m.clone())
+        }
+    }
+    .None
+}
+
+pub fn Registry.project(r: Registry, name: str) -> Option<Project> {
+    if r.find_project_key(name) is .Some(p) {
+        return .Some(p)
+    }
+    // Fall back to the slug, so `workon thumb-im` finds a project
+    // registered as "thumb.im" -- that is the name tmux shows you.
+    let slug = session_slug(name)
+    for p in r.projects {
+        if session_slug(p.key) == slug || p.session_name() == name {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+pub fn projects_for_session_slug(projects: Vec<Project>, slug: str) -> Vec<Project> {
+    let found: Vec<Project> = []
+    for p in projects {
+        if session_slug(p.session_name()) == slug {
+            found.push(p.clone())
+        }
+    }
+    found
+}
+
+// -- defaults ------------------------------------------------------------------
+
+priv fn Registry.default_str(r: Registry, key: str, fallback: str) -> str {
+    for d in r.defaults {
+        if d.key == key {
+            if d.text is .Some(t) {
+                return t.clone()
+            }
+        }
+    }
+    fallback.clone()
+}
+
+pub fn Registry.has_default(r: Registry, key: str) -> bool {
+    for d in r.defaults {
+        if d.key == key {
+            return true
+        }
+    }
+    false
+}
+
+pub fn Registry.home_dir(r: Registry) -> str {
+    r.default_str("home_dir", "~/Projects")
+}
+
+pub fn Registry.work_dir(r: Registry) -> str {
+    r.default_str("work_dir", "~/Work")
+}
+
+/// Whether a project with no `tmux` of its own gets a session. Off: a
+/// project gets a session because it says so.
+pub fn Registry.tmux_default(r: Registry) -> bool {
+    for d in r.defaults {
+        if d.key == "tmux" {
+            if d.flag is .Some(f) {
+                return f
+            }
+        }
+    }
+    false
+}
+
+pub fn Registry.default_dir(r: Registry, work: bool) -> str {
+    if work { r.work_dir() } else { r.home_dir() }
+}
+
+// -- planning ------------------------------------------------------------------
+
+/// Work out how to reach `project` and build the command that does it.
+pub fn Registry.plan(r: Registry, project: Project) -> Result<Plan, str> needs { std.sys.Env, std.sys.Fs } {
+    let machine = r.machine(project.machine)
+    if project.machine is .Some(name) {
+        if machine is .None {
+            let k = py_repr(project.key)
+            let n = py_repr(name)
+            return .Err("project $k references unknown machine $n")
+        }
+    }
+    let local = if machine is .Some(m) { m.is_local() } else { true }
+    let tmux = project.tmux ?? r.tmux_default()
+    let session = project.session_name()
+    let workdir = project.workdir()
+    let argv: Vec<str> = []
+    if machine is .Some(m) {
+        if !local {
+            argv = remote_argv(m, workdir, session, tmux)
+        }
+    }
+    .Ok(Plan { project: project.clone(), machine, local, path: workdir, project_path: project.path.clone(), session, tmux, argv })
+}
+
+priv fn remote_argv(machine: Machine, path: str, session: str, tmux: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let path_expr = if path.is_empty() { "\"$$HOME\"" } else { remote_path_expr(path) }
+    let command = tmux_attach_command(session, path_expr, tmux)
+
+    // bash -lc on both paths: the login profile is what puts Homebrew's tmux
+    // on PATH, and mosh-server execs the command directly.
+    if which("mosh") is .Some(_) {
+        // "--" stops mosh parsing the command's own flags as its options.
+        return ["mosh", machine.host.clone(), "--", "bash", "-lc", command]
+    }
+    // ssh re-parses on the remote, so the command is quoted as one word.
+    let quoted = quote(command)
+    ["ssh", "-t", machine.host.clone(), "bash -lc $quoted"]
+}

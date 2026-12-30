@@ -25,6 +25,8 @@ node_modules/
 *.crt
 *.last-run
 *.lock
+# Blood lock files pin the package contents, so keep them.
+!blood/*/package.lock
 *.lockb
 *.log
 *.merged-ca-bundle

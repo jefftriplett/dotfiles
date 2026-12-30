@@ -1,0 +1,208 @@
+/// Where the dotfiles repo lives, and how it maps onto $HOME.
+///
+/// homesick hard-coded ~/.homesick/repos/<castle>/home. Here the repo can live
+/// anywhere, found in this order (first one set wins):
+///
+///   1. --dir PATH
+///   2. $HOMESICK_DIR
+///   3. $HOMESICK_REPO (what the dotfiles justfile already exports)
+///   4. `dir` in the config file
+///   5. ~/.homesick/repos/dotfiles, so an existing checkout just works
+///
+/// The config file is $HOMESICK_CONFIG, else $XDG_CONFIG_HOME/homesick/
+/// config.toml (~/.config/homesick/config.toml). Every key is optional:
+///
+///   dir = "~/src/dotfiles"      # the repo
+///   home_subdir = "home"        # the folder inside it mirrored into $HOME;
+///                               # "." for a repo whose root is the mirror
+///   target = "~"                # where the links go
+///   ignore = [".DS_Store"]      # names never linked, at any depth
+namespace homesick_new
+
+pub const SUBDIR_FILENAME: str = ".homesick_subdir"
+
+pub struct Config {
+    /// The dotfiles repo root: git runs here, .homesick_subdir lives here.
+    dir: str,
+    /// Where `dir` came from, for `homesick-new config`.
+    dir_source: str,
+    /// The folder mirrored into `target` (`dir`/home by default).
+    home: str,
+    /// Where links are created, normally $HOME.
+    target: str,
+    ignore: Vec<str>,
+    config_file: str,
+    config_file_exists: bool,
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HOME") is .Some(h) {
+        if !h.is_empty() {
+            return h
+        }
+    }
+    "/"
+}
+
+pub fn expand(path: str) -> str needs { std.sys.Env } {
+    if path == "~" {
+        return home_dir()
+    }
+    if path.starts_with("~/") {
+        return pjoin(home_dir(), path[2..path.len()].clone())
+    }
+    path.clone()
+}
+
+pub fn non_empty_env(name: str) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(v) {
+        if !v.trim().is_empty() {
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+pub fn config_file_path() -> str needs { std.sys.Env } {
+    if non_empty_env("HOMESICK_CONFIG") is .Some(path) {
+        return expand(path)
+    }
+    let base = non_empty_env("XDG_CONFIG_HOME") ?? pjoin(home_dir(), ".config")
+    pjoin(pjoin(base, "homesick"), "config.toml")
+}
+
+pub struct FileSettings {
+    dir: Option<str> = .None,
+    home_subdir: Option<str> = .None,
+    target: Option<str> = .None,
+    ignore: Option<Vec<str>> = .None,
+}
+
+/// A top-level string key: absent, a string, or an error.
+pub fn setting_str(doc: toml.Value, key: str, path: str) -> Option<str> fails { Fail } {
+    let .Some(item) = doc.get(key) else { return .None }
+    if item is .Str { v } {
+        return .Some(v)
+    }
+    fail Fail { msg: "$path: `$key` must be a string" }
+}
+
+pub fn read_settings(path: str) -> FileSettings needs { std.sys.Fs } fails { Fail } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: p } => fail Fail { msg: "$path: ${io_text(std.sys.IoError { kind, path: p })}" },
+        std.Malformed { .. } => fail Fail { msg: "$path: stream did not contain valid UTF-8" },
+    }
+    let doc = toml.parse(text) catch {
+        toml.Error { line, col, msg, .. } => fail Fail { msg: "$path: TOML parse error at line $line, column $col\n$msg\n" },
+    }
+    let ignore: Option<Vec<str>> = .None
+    if doc.get("ignore") is .Some(item) {
+        let .Array { items } = item else { fail Fail { msg: "$path: `ignore` must be a list" } }
+        let names: Vec<str> = []
+        for v in items {
+            let .Str { v: s } = v else { fail Fail { msg: "$path: `ignore` must hold strings" } }
+            names.push(s.clone())
+        }
+        ignore = .Some(names)
+    }
+    FileSettings {
+        dir: setting_str(doc, "dir", path)?,
+        home_subdir: setting_str(doc, "home_subdir", path)?,
+        target: setting_str(doc, "target", path)?,
+        ignore,
+    }
+}
+
+/// Physical path, like Ruby's Pathname#realpath; falls back to the path as
+/// given when it does not exist (yet).
+pub fn real(path: str) -> str needs { std.sys.Fs } {
+    canonical(path) ?? path.clone()
+}
+
+pub fn resolve_config(dir_flag: Option<str>, target_flag: Option<str>) -> Config needs { std.sys.Env, std.sys.Fs } fails { Fail } {
+    let config_file = config_file_path()
+    let config_file_exists = is_file(config_file)
+    let settings = if config_file_exists { read_settings(config_file)? } else { FileSettings {} }
+
+    let picked: (str, str) = if dir_flag is .Some(d) {
+        (d.clone(), "--dir")
+    } else if non_empty_env("HOMESICK_DIR") is .Some(d) {
+        (d, "$$HOMESICK_DIR")
+    } else if non_empty_env("HOMESICK_REPO") is .Some(d) {
+        (d, "$$HOMESICK_REPO")
+    } else if settings.dir is .Some(d) {
+        (d.clone(), config_file.clone())
+    } else {
+        ("~/.homesick/repos/dotfiles", "default")
+    }
+    let dir = real(expand(picked.0))
+    let dir_source = picked.1.clone()
+
+    let home_subdir = settings.home_subdir.clone() ?? "home"
+    let home = if home_subdir.is_empty() || home_subdir == "." { dir.clone() } else { pjoin(dir, home_subdir) }
+
+    let target = if target_flag is .Some(t) {
+        expand(t)
+    } else if settings.target is .Some(t) {
+        expand(t)
+    } else {
+        home_dir()
+    }
+
+    let ignore: Vec<str> = settings.ignore.clone() ?? [".DS_Store", ".git"]
+    // A repo whose root is the mirror must never link its own metadata.
+    if path_eq(home, dir) {
+        for name in [".git", SUBDIR_FILENAME] {
+            if !ignore.contains(name) {
+                ignore.push(name.clone())
+            }
+        }
+    }
+
+    Config {
+        dir,
+        dir_source,
+        home: real(home),
+        target: real(target),
+        ignore,
+        config_file,
+        config_file_exists,
+    }
+}
+
+pub fn Config.subdir_file(c: Config) -> str {
+    pjoin(c.dir, SUBDIR_FILENAME)
+}
+
+/// Lines of .homesick_subdir: folders whose *contents* are linked one by
+/// one instead of the folder itself. Blank lines and `#` comments are
+/// skipped, and a trailing slash is tolerated.
+pub fn Config.subdirs(c: Config) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(c.subdir_file()) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return [],
+    }
+    let out: Vec<str> = []
+    for raw in text.lines() {
+        let line = trim_end_slashes(raw.trim())
+        if !line.is_empty() && !line.starts_with("#") {
+            out.push(line)
+        }
+    }
+    out
+}
+
+/// Rust's `trim_end_matches('/')`.
+pub fn trim_end_slashes(s: str) -> str {
+    let n = loop (n: u64 = s.len()) {
+        if n == 0 || s.byte(n - 1) != 47u8 { break n }
+        continue(n - 1)
+    }
+    s[0..n].clone()
+}
+
+pub fn Config.require_home(c: Config) needs { std.sys.Fs } fails { Fail } {
+    if is_dir(c.home) {
+        return
+    }
+    fail Fail { msg: "expected ${c.home} to exist and contain dotfiles (repo from ${c.dir_source})" }
+}

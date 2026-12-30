@@ -14,20 +14,43 @@ jobs:
 
       - uses: extractions/setup-just@v4
 
-      # For the cargo-fmt and cargo-clippy hooks.
-      - uses: dtolnay/rust-toolchain@stable
+      # Blood for the blood-check hook and the tests. The version comes from
+      # the pin in home/.config/mise/config.toml, so there is one pin.
+      - uses: jdx/mise-action@v5
         with:
-          components: clippy, rustfmt
+          install: false
+
+      - name: Install the pinned Blood
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver=$(grep '"github:anomalyco/blood"' home/.config/mise/config.toml | cut -d'"' -f4)
+          mise use --global "github:anomalyco/blood@$ver"
+          blood --version
 
       - name: Run the lint hooks
         run: uv run --with prek prek run --all-files --show-diff-on-failure
 
-  rust-test:
+  blood-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Blood for the blood-check hook and the tests. The version comes from
+      # the pin in home/.config/mise/config.toml, so there is one pin.
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
 
-      - name: Test the rust/ workspace
-        run: cargo test --locked --workspace --manifest-path rust/Cargo.toml
+      - name: Install the pinned Blood
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver=$(grep '"github:anomalyco/blood"' home/.config/mise/config.toml | cut -d'"' -f4)
+          mise use --global "github:anomalyco/blood@$ver"
+          blood --version
+
+      - name: Test the blood/ packages
+        run: |
+          (cd blood/projects && blood test)
+          (cd blood/homesick-new && blood test)

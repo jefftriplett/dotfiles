@@ -50,8 +50,8 @@ guessed owner would send you across the network to open something already in fro
 
 Set `$PROJECTS_TOML` to point somewhere else for a single run.
 
-`projects` is a Rust binary built from `rust/projects/` and installed to `~/.local/bin` by
-`just projects-install` (or `just rust-install`, which builds every tool under `rust/`). It
+`projects` is a Blood binary built from `blood/projects/` and installed to `~/.local/bin` by
+`just projects-install` (or `just blood-install`, which builds every tool under `blood/`). It
 starts in a few milliseconds, which is what lets `workon` and tab completion call it on every
 use. The previous Python version is kept as `projects-archive`; see
 [Archived versions](#archived-versions).
@@ -371,14 +371,14 @@ home directory, not this machine's.
 
 ## Archived versions
 
-The Rust `projects`, `workon`, and `mkproject` replaced a Python `projects` and a
+The Blood `projects`, `workon`, and `mkproject` replaced a Python `projects` and a
 bash `workon`/`mkproject`. The old versions are still installed under `-archive`
 names, so the two can be compared side by side. Both read and write the same
 `~/Projects/projects.toml`, and take the same commands and flags.
 
 | Current | Archived | Where the archived one lives |
 | ------- | -------- | ---------------------------- |
-| `projects` (Rust, `~/.local/bin`) | `projects-archive` | `home/bin/projects-archive`, a `uv run` script using `home/bin/_projects.py` |
+| `projects` (Blood, `~/.local/bin`) | `projects-archive` | `home/bin/projects-archive`, a `uv run` script using `home/bin/_projects.py` |
 | `workon` | `workon-archive` | `home/.bashrc.d/60-workon-archive.bash`, calling `projects-archive` |
 | `mkproject` | `mkproject-archive` | same file |
 
@@ -386,6 +386,6 @@ names, so the two can be compared side by side. Both read and write the same
 and `workon-archive-refresh` rebuilds it. `_cmux.py`, which `_projects.py` imports, is still
 used by the `cmux-*` and `tmux-remote-ls` scripts.
 
-After pulling changes to `rust/` on a Mac, rebuild with `just rust-install`. Until
+After pulling changes to `blood/` on a Mac, rebuild with `just blood-install`. Until
 `projects` is installed on a Mac, `workon` and `mkproject` there fall back to the archived
 versions.

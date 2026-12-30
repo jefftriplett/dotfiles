@@ -1,6 +1,6 @@
 # workon / mkproject - open or create a project, wherever it lives
 #
-# Every decision lives in the Rust `projects` (built from rust/projects in the
+# Every decision lives in the Blood `projects` (built from blood/projects in the
 # dotfiles repo with `just projects-install`); these functions only eval what
 # it prints, because a cd and a virtualenv activation have to happen in this
 # shell, not in a child process.
@@ -11,7 +11,7 @@
 # The previous bash versions live on as `workon-archive` and
 # `mkproject-archive` in ~/.bashrc.d/60-workon-archive.bash.
 
-# On a Mac where the Rust `projects` has not been built yet, fall back to the
+# On a Mac where the Blood `projects` has not been built yet, fall back to the
 # archived versions rather than leaving `workon` undefined.
 if ! command -v projects >/dev/null 2>&1; then
     workon() { workon-archive "$@"; }

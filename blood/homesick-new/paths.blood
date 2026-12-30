@@ -1,0 +1,174 @@
+/// Path and error helpers that copy what Rust's std did for the old tool:
+/// `Path::join`, `parent`, `starts_with`, `strip_prefix`, `canonicalize`,
+/// and the text of an `io::Error`.
+namespace homesick_new
+
+/// The one error type: a message for `homesick-new: <message>`.
+@derive(Show)
+pub struct Fail { msg: str }
+
+/// The text Rust printed for an `io::Error` on macOS.
+pub fn io_text(e: std.sys.IoError) -> str {
+    match e.kind {
+        .NotFound => "No such file or directory (os error 2)",
+        .Denied => "Permission denied (os error 13)",
+        .Exists => "File exists (os error 17)",
+        .NotDir => "Not a directory (os error 20)",
+        .IsDir => "Is a directory (os error 21)",
+        .Invalid => "Invalid argument (os error 22)",
+        .NotEmpty => "Directory not empty (os error 66)",
+        .TimedOut => "Operation timed out (os error 60)",
+        .BrokenPipe => "Broken pipe (os error 32)",
+        .UnexpectedEof => "failed to fill whole buffer",
+        .WouldBlock => "Resource temporarily unavailable (os error 35)",
+        .NotPermitted => "Operation not permitted (os error 1)",
+        .Other { code } => "${e.kind.message()} (os error $code)",
+    }
+}
+
+/// The non-empty, non-`.` parts of `p`, as Rust's `Path::components` sees them.
+pub fn components(p: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in p.split("/") {
+        if !part.is_empty() && part != "." {
+            out.push(part.clone())
+        }
+    }
+    out
+}
+
+/// Component-wise equality, like `PathBuf == PathBuf`.
+pub fn path_eq(a: str, b: str) -> bool {
+    if a.starts_with("/") != b.starts_with("/") {
+        return false
+    }
+    let ca = components(a)
+    let cb = components(b)
+    if ca.len() != cb.len() {
+        return false
+    }
+    for i in 0..ca.len() {
+        if ca[i] != cb[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// `Path::starts_with`: whole components only.
+pub fn path_starts_with(p: str, base: str) -> bool {
+    if p.starts_with("/") != base.starts_with("/") {
+        return false
+    }
+    let cp = components(p)
+    let cb = components(base)
+    if cb.len() > cp.len() {
+        return false
+    }
+    for i in 0..cb.len() {
+        if cp[i] != cb[i] {
+            return false
+        }
+    }
+    true
+}
+
+/// `Path::strip_prefix`: what is left of `p` after `base`, or `.None`.
+pub fn strip_prefix(p: str, base: str) -> Option<str> {
+    if !path_starts_with(p, base) {
+        return .None
+    }
+    let cp = components(p)
+    let n = components(base).len()
+    let rest: Vec<str> = []
+    for i in n..cp.len() {
+        rest.push(cp[i].clone())
+    }
+    .Some(std.text.join(rest, "/"))
+}
+
+/// `Path::join`: an absolute `child` replaces `base`; otherwise one `/` between.
+pub fn pjoin(base: str, child: str) -> str {
+    if child.starts_with("/") || base.is_empty() {
+        return child.clone()
+    }
+    let out = base.clone()
+    if !out.ends_with("/") {
+        out.push("/")
+    }
+    out.push(child)
+    out
+}
+
+/// `Path::parent`: `.None` for `/` and for an empty path; `""` for a bare name.
+pub fn parent(p: str) -> Option<str> {
+    let abs = p.starts_with("/")
+    let parts = components(p)
+    if parts.is_empty() {
+        return .None
+    }
+    let head: Vec<str> = []
+    for i in 0..(parts.len() - 1) {
+        head.push(parts[i].clone())
+    }
+    let joined = std.text.join(head, "/")
+    if abs {
+        .Some("/$joined")
+    } else {
+        .Some(joined)
+    }
+}
+
+/// `Path::file_name`: the last component, unless it is `..`.
+pub fn file_name(p: str) -> str {
+    let parts = components(p)
+    if parts.is_empty() {
+        return ""
+    }
+    let last = parts[parts.len() - 1].clone()
+    if last == ".." { "" } else { last }
+}
+
+/// `std::path::absolute`: against the working directory, with `.` and
+/// repeated slashes folded but `..` kept.
+pub fn absolute(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = if p.starts_with("/") { p.clone() } else { pjoin(std.sys.Fs.resolve(".")?, p) }
+    "/${std.text.join(components(full), "/")}"
+}
+
+/// `fs::canonicalize`: every link expanded, and the path must exist.
+pub fn canonical(p: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let resolved = std.sys.Fs.resolve(p)?
+    let _ = std.sys.Fs.lstat(resolved)?
+    resolved
+}
+
+/// `Path::exists`: follows links.
+pub fn exists(p: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p))
+    st.is_ok()
+}
+
+/// `Path::is_dir`: follows links.
+pub fn is_dir(p: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p)) catch { std.sys.IoError { .. } => return false }
+    st.kind is .Dir
+}
+
+/// `Path::is_file`: follows links.
+pub fn is_file(p: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p)) catch { std.sys.IoError { .. } => return false }
+    st.kind is .File
+}
+
+/// `fs::symlink_metadata(p).is_ok()`.
+pub fn lexists(p: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.lstat(p)
+    st.is_ok()
+}
+
+/// `fs::read_link(p).ok()`.
+pub fn read_link_opt(p: str) -> Option<str> needs { std.sys.Fs } {
+    let r = try std.sys.Fs.read_link(p)
+    r.ok()
+}

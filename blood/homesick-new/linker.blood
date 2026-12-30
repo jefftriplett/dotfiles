@@ -1,0 +1,314 @@
+/// The symlink engine: homesick's `link` and `unlink`, minus castles.
+///
+/// Every top-level entry of the mirror folder becomes one symlink in the
+/// target: a folder is linked whole, not recursed into. The exception is a
+/// folder named in .homesick_subdir (and each of its ancestors): that one is
+/// left alone, and its children are linked individually instead. That is how
+/// ~/.config stays a real directory while ~/.config/direnv is a link.
+namespace homesick_new
+
+/// One link homesick would manage: `source` in the repo, `dest` in $HOME.
+pub struct Entry { source: str, dest: str }
+
+/// Every link, in a stable order: the mirror's own entries first, then each
+/// .homesick_subdir folder's children, in the order the file lists them.
+pub fn plan(config: Config, ui: Ui) -> Vec<Entry> needs { std.sys.Fs, std.sys.Stdio } {
+    let subdirs = config.subdirs()
+
+    // A subdir and all of its ancestors are never linked themselves.
+    let skip: Set<str> = Set.new()
+    for subdir in subdirs {
+        let parts = components(subdir)
+        for n in 1..=parts.len() {
+            let head: Vec<str> = []
+            for i in 0..n {
+                head.push(parts[i].clone())
+            }
+            let _ = skip.insert(std.text.join(head, "/"))
+        }
+    }
+
+    let entries: Vec<Entry> = []
+    plan_base(config, "", skip, mut entries, ui)
+    for subdir in subdirs {
+        plan_base(config, subdir, skip, mut entries, ui)
+    }
+    entries
+}
+
+/// The links for one folder of the mirror: `base` is `""` for the mirror
+/// itself, else a .homesick_subdir line.
+pub fn plan_base(config: Config, base: str, skip: Set<str>, mut entries: Vec<Entry>, ui: Ui) needs { std.sys.Fs, std.sys.Stdio } {
+    let dir = if base.is_empty() { config.home.clone() } else { pjoin(config.home, base) }
+    let listed = try std.sys.Fs.list(dir)
+    let .Ok(found) = listed else {
+        if !base.is_empty() {
+            ui.status("missing", Color.Yellow, "$base is listed in .homesick_subdir but not in the repo")
+        }
+        return
+    }
+    let names: Vec<str> = []
+    for e in move found {
+        names.push(e.name)
+    }
+    names.sort()
+    for name in names {
+        if config.ignore.contains(name) {
+            continue
+        }
+        let relative = if base.is_empty() { name.clone() } else { pjoin(base, name) }
+        if skip.contains(std.text.join(components(relative), "/")) {
+            continue
+        }
+        entries.push(Entry { source: pjoin(config.home, relative), dest: pjoin(config.target, relative) })
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Collisions {
+    /// Ask on a terminal; skip when there is nobody to ask.
+    Ask,
+    Force,
+    Skip,
+}
+
+@derive(Copy)
+pub struct Options { collisions: Collisions, pretend: bool }
+
+@derive(Copy)
+pub struct Summary {
+    linked: u64 = 0,
+    identical: u64 = 0,
+    replaced: u64 = 0,
+    skipped: u64 = 0,
+    errors: u64 = 0,
+}
+
+@derive(Copy, Eq)
+pub enum Answer { Yes, No, All, Quit }
+
+/// Remove whatever is at `path`: file, link, or whole directory.
+pub fn remove_any(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path)?
+    if st.kind is .Dir {
+        std.sys.Fs.remove_tree(path)?
+    } else {
+        std.sys.Fs.remove(path)?
+    }
+}
+
+/// Run `argv` with the terminal attached; the exit code, or `.None` when it
+/// could not start.
+pub fn run_inherit(argv: Vec<str>, cwd: str) -> std.sys.Exit needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    cmd.args = argv.slice(1, argv.len())
+    cmd.cwd = cwd.clone()
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd, opts)?
+    child.wait()?
+}
+
+pub fn show_diff(dest: str, source: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    if read_link_opt(dest) is .Some(link) {
+        say("- $link\n")
+        say("+ $source\n")
+        return
+    }
+    if is_dir(dest) || is_dir(source) {
+        say("Unable to create diff: destination or content is a directory\n")
+        return
+    }
+    let _ = try run_inherit(["diff", "-u", dest.clone(), source.clone()], "")
+}
+
+pub fn ask(dest: str, source: str, mut input: std.io.StdinLineReader) -> Answer needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    loop {
+        say("Overwrite $dest? (enter \"h\" for help) [yNaqdh] ")
+        let got: Option<Option<str>> = try input.next_line()
+        let .Some(.Some(line)) = got else {
+            say("\n")
+            return Answer.Quit
+        }
+        match std.text.ascii_lower_str(line.trim()) {
+            "y" | "yes" => return Answer.Yes,
+            "" | "n" | "no" => return Answer.No,
+            "a" | "all" => return Answer.All,
+            "q" | "quit" => return Answer.Quit,
+            "d" | "diff" => show_diff(dest, source),
+            _ => {
+                say("y - yes, overwrite\n")
+                say("n - no, keep what is there (default)\n")
+                say("a - all, overwrite this and every later conflict\n")
+                say("q - quit, stop here\n")
+                say("d - diff, show what would change\n")
+                say("h - help, show this\n")
+            },
+        }
+    }
+}
+
+/// Never write through a path that lands back inside the repo. If a parent of
+/// `dest` is itself a link into the repo (the target's ~/.config linked whole,
+/// say), "replacing" `dest` would delete the real file in the repo and leave a
+/// link pointing at itself: exactly how Ruby homesick can wipe out a
+/// .homesick_subdir folder.
+pub fn refuse_inside_repo(config: Config, dest: str, ui: Ui) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(par) = parent(dest) else { return false }
+    let real_parent = canonical(par) catch { std.sys.IoError { .. } => return false }
+    if !(path_starts_with(real_parent, config.dir) || path_starts_with(real_parent, config.home)) {
+        return false
+    }
+    ui.status("error", Color.Red, "refusing $dest: $par resolves inside the repo ($real_parent)")
+    true
+}
+
+pub fn link(config: Config, options: Options, ui: Ui) -> Summary needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let summary = Summary {}
+    let collisions = options.collisions
+    let interactive = std.sys.Stdio.is_tty(0)
+    let input = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: 65536, buffer_bytes: 0 })
+
+    for entry in plan(config, ui) {
+        // Linked to the physical path, as homesick did, so links made by
+        // either tool compare identical.
+        let source = canonical(entry.source) catch {
+            std.sys.IoError { kind, path } => {
+                ui.status("error", Color.Red, "${entry.source}: ${io_text(std.sys.IoError { kind, path })}")
+                summary.errors += 1
+                continue
+            },
+        }
+        let dest = entry.dest.clone()
+
+        if refuse_inside_repo(config, dest, ui) {
+            summary.errors += 1
+            continue
+        }
+
+        let existing = lexists(dest)
+        let current_link = read_link_opt(dest)
+        if !existing {
+            ui.status("symlink", Color.Green, "$source to $dest")
+            if !options.pretend {
+                if parent(dest) is .Some(par) {
+                    if !par.is_empty() {
+                        let made = try std.sys.Fs.make_dir_all(par)
+                        if made is .Err(e) {
+                            ui.status("error", Color.Red, "$par: ${io_text(e)}")
+                            summary.errors += 1
+                            continue
+                        }
+                    }
+                }
+                let linked = try std.sys.Fs.symlink(source, dest)
+                if linked is .Err(e) {
+                    ui.status("error", Color.Red, "$dest: ${io_text(e)}")
+                    summary.errors += 1
+                    continue
+                }
+            }
+            summary.linked += 1
+            continue
+        }
+        if current_link is .Some(lnk) {
+            if path_eq(lnk, source) {
+                ui.status("identical", Color.Blue, dest)
+                summary.identical += 1
+                continue
+            }
+            ui.status("conflict", Color.Red, "$dest exists and points to $lnk")
+        } else {
+            ui.status("conflict", Color.Red, "$dest exists")
+        }
+
+        // A conflict: something else is already at `dest`.
+        let replace = match collisions {
+            .Force => true,
+            .Skip => false,
+            .Ask => {
+                if !interactive {
+                    ui.status("skip", Color.Yellow, "not a terminal; pass --force to replace it")
+                    false
+                } else {
+                    match ask(dest, source, mut input) {
+                        .Yes => true,
+                        .No => false,
+                        .All => {
+                            collisions = Collisions.Force
+                            true
+                        },
+                        .Quit => {
+                            ui.status("quit", Color.Yellow, "stopping; nothing further was changed")
+                            summary.skipped += 1
+                            return summary
+                        },
+                    }
+                }
+            },
+        }
+
+        if !replace {
+            ui.status("skip", Color.Yellow, dest)
+            summary.skipped += 1
+            continue
+        }
+
+        ui.status("force", Color.Yellow, "$source to $dest")
+        if !options.pretend {
+            let result = try {
+                remove_any(dest)?
+                std.sys.Fs.symlink(source, dest)?
+            }
+            if result is .Err(e) {
+                ui.status("error", Color.Red, "$dest: ${io_text(e)}")
+                summary.errors += 1
+                continue
+            }
+        }
+        summary.replaced += 1
+    }
+    summary
+}
+
+/// Remove the links `link` made. Only a symlink that points back into the
+/// repo is removed; homesick removed any symlink it found, which could take
+/// out a link some other tool had put there. --force restores that.
+pub fn unlink(config: Config, options: Options, ui: Ui) -> Summary needs { std.sys.Fs, std.sys.Stdio } {
+    let summary = Summary {}
+    for entry in plan(config, ui) {
+        let dest = entry.dest.clone()
+        if refuse_inside_repo(config, dest, ui) {
+            summary.errors += 1
+            continue
+        }
+        let .Some(lnk) = read_link_opt(dest) else {
+            if lexists(dest) {
+                ui.status("conflict", Color.Red, "$dest is not a symlink")
+                summary.skipped += 1
+            } else {
+                ui.status("missing", Color.Blue, dest)
+            }
+            continue
+        }
+
+        let source = canonical(entry.source) ?? entry.source.clone()
+        let ours = path_eq(lnk, source) || path_eq(lnk, entry.source) || path_starts_with(lnk, config.dir)
+        if !ours && options.collisions != Collisions.Force {
+            ui.status("conflict", Color.Red, "$dest points to $lnk, not this repo (--force removes it anyway)")
+            summary.skipped += 1
+            continue
+        }
+
+        ui.status("unlink", Color.Green, dest)
+        if !options.pretend {
+            let removed = try std.sys.Fs.remove(dest)
+            if removed is .Err(e) {
+                ui.status("error", Color.Red, "$dest: ${io_text(e)}")
+                summary.errors += 1
+                continue
+            }
+        }
+        summary.linked += 1
+    }
+    summary
+}

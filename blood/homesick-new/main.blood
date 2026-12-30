@@ -1,0 +1,313 @@
+/// homesick-new: homesick's symlink behavior, without castles.
+///
+/// One dotfiles repo, which can live anywhere (see config.blood for how it
+/// is found). Its `home/` folder is mirrored into $HOME as symlinks, with
+/// .homesick_subdir naming the folders whose contents are linked one by one.
+/// The git conveniences homesick wrapped (status, diff, pull, push, commit)
+/// run against that one repo.
+///
+/// Dropped from homesick: castles (clone-by-name, list, generate, destroy,
+/// exec_all) and `rc`, which evaluated a Ruby .homesickrc.
+namespace homesick_new
+
+pub fn collisions(g: Global) -> Collisions {
+    if g.force {
+        Collisions.Force
+    } else if g.skip {
+        Collisions.Skip
+    } else {
+        Collisions.Ask
+    }
+}
+
+pub fn warn_castle(args: Vec<str>, index: u64, ui: Ui) needs { std.sys.Stdio } {
+    if args.get_view(index) is .Some(castle) {
+        ui.status("note", Color.Yellow, "ignoring castle ${quote(castle)}: there is only the one repo")
+    }
+}
+
+/// Rust's `{:?}` for a string: double quotes, with `"` and `\` escaped.
+pub fn quote(s: str) -> str {
+    let out = "\""
+    out.push(s.replace("\\", "\\\\").replace("\"", "\\\""))
+    out.push("\"")
+    out
+}
+
+pub fn exit_code(e: std.sys.Exit) -> u8 {
+    match e {
+        .Code { code } => code,
+        .Signal { .. } => 1,
+        .Unknown => 1,
+    }
+}
+
+/// Run a command in the repo, the way homesick's `system` did: skipped under
+/// --dry-run, with a status line first.
+pub fn run_in(config: Config, g: Global, ui: Ui, label: str, argv: Vec<str>) needs { std.sys.Stdio, std.sys.Process } fails { Fail } {
+    ui.status(label, Color.Green, "")
+    if g.pretend {
+        return
+    }
+    let status = run_inherit(argv, config.dir) catch {
+        std.sys.IoError { kind, path } => fail Fail { msg: "${argv[0]}: ${io_text(std.sys.IoError { kind, path })}" },
+    }
+    let code = exit_code(status)
+    if code != 0 {
+        fail Fail { msg: "`${std.text.join(argv, " ")}` exited $code" }
+    }
+}
+
+pub fn shell_in(config: Config, g: Global, command: str) needs { std.sys.Process } fails { Fail } {
+    if g.pretend {
+        return
+    }
+    let status = run_inherit(["sh", "-c", command.clone()], config.dir) catch {
+        std.sys.IoError { kind, path } => fail Fail { msg: io_text(std.sys.IoError { kind, path }) },
+    }
+    let code = exit_code(status)
+    if code != 0 {
+        fail Fail { msg: "`$command` exited $code" }
+    }
+}
+
+/// Modification time of the entry itself, in nanoseconds.
+pub fn mtime(path: str) -> Option<i64> needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return .None }
+    .Some(st.modified.ns)
+}
+
+/// Add `relative_dir` to .homesick_subdir unless it is already listed.
+pub fn subdir_add(config: Config, relative_dir: str, g: Global, ui: Ui) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Fail } {
+    let line = relative_dir.clone()
+    if config.subdirs().contains(line) {
+        return
+    }
+    ui.status("subdir", Color.Green, "$line added to .homesick_subdir")
+    if g.pretend {
+        return
+    }
+    let path = config.subdir_file()
+    // A missing or unreadable file starts empty, like `unwrap_or_default`.
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if !text.is_empty() && !text.ends_with("\n") {
+        text.push("\n")
+    }
+    text.push(line)
+    text.push("\n")
+    std.sys.write_text(path, text) catch {
+        std.sys.IoError { kind, path: p } => fail Fail { msg: "$path: ${io_text(std.sys.IoError { kind, path: p })}" },
+    }
+    run_in(config, g, ui, "git add", ["git", "add", "--", path.clone()])?
+}
+
+/// Move `file` into the repo's mirror at the same relative path, link it back,
+/// and `git add` it. Something nested (~/.config/foo) also puts its parent in
+/// .homesick_subdir, so the parent stays a real directory.
+pub fn track(config: Config, file: str, g: Global, ui: Ui) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Fail } {
+    config.require_home()?
+    let trimmed = trim_end_slashes(file)
+    if trimmed.is_empty() {
+        fail Fail { msg: "cannot make an empty path absolute" }
+    }
+    let abs = absolute(trimmed) catch {
+        std.sys.IoError { kind, path } => fail Fail { msg: io_text(std.sys.IoError { kind, path }) },
+    }
+
+    let relative = if strip_prefix(abs, config.target) is .Some(r) {
+        r
+    } else if strip_prefix(abs, home_dir()) is .Some(r) {
+        r
+    } else {
+        fail Fail { msg: "$abs is not under ${config.target}" }
+    }
+    let meta = std.sys.Fs.lstat(abs) catch {
+        std.sys.IoError { kind, path } => fail Fail { msg: "$abs: ${io_text(std.sys.IoError { kind, path })}" },
+    }
+    if meta.kind is .Symlink {
+        if read_link_opt(abs) is .Some(lnk) {
+            if path_starts_with(lnk, config.dir) {
+                ui.status("identical", Color.Blue, "$abs is already tracked")
+                return
+            }
+        }
+    }
+
+    let relative_dir = parent(relative) ?? ""
+    let repo_dir = pjoin(config.home, relative_dir)
+    let repo_path = pjoin(repo_dir, file_name(relative))
+
+    if lexists(repo_path) {
+        if meta.kind is .Dir {
+            fail Fail { msg: "$repo_path is already in the repo; merge $abs into it by hand, then run link" }
+        }
+        let newer = match (mtime(abs), mtime(repo_path)) {
+            (.Some(a), .Some(b)) => a > b,
+            _ => false,
+        }
+        if !newer && !g.force {
+            ui.status("track", Color.Blue, "$repo_path already exists, and is more recent than $abs. Run `homesick-new link` to create symlinks.")
+            return
+        }
+        ui.status("conflict", Color.Red, "$repo_path replaced by the newer $abs")
+        if !g.pretend {
+            std.sys.Fs.remove(repo_path) catch {
+                std.sys.IoError { kind, path } => fail Fail { msg: io_text(std.sys.IoError { kind, path }) },
+            }
+        }
+    }
+
+    ui.status("move", Color.Green, "$abs to $repo_path")
+    ui.status("symlink", Color.Green, "$repo_path to $abs")
+    if !g.pretend {
+        std.sys.Fs.make_dir_all(repo_dir) catch {
+            std.sys.IoError { kind, path } => fail Fail { msg: "$repo_dir: ${io_text(std.sys.IoError { kind, path })}" },
+        }
+        std.sys.Fs.rename(abs, repo_path) catch {
+            std.sys.IoError { kind, path } => fail Fail { msg: "could not move $abs into the repo: ${io_text(std.sys.IoError { kind, path })}" },
+        }
+        let source = canonical(repo_path) ?? repo_path.clone()
+        std.sys.Fs.symlink(source, abs) catch {
+            std.sys.IoError { kind, path } => fail Fail { msg: "$abs: ${io_text(std.sys.IoError { kind, path })}" },
+        }
+    }
+    run_in(config, g, ui, "git add", ["git", "add", "--", repo_path.clone()])?
+
+    if !relative_dir.is_empty() {
+        subdir_add(config, relative_dir, g, ui)?
+    }
+}
+
+pub fn print_config(config: Config) needs { std.sys.Fs, std.sys.Stdio } {
+    let file_note = if config.config_file_exists { "" } else { " (not present)" }
+    say("dir          ${config.dir}  [${config.dir_source}]\n")
+    say("mirror       ${config.home}\n")
+    say("target       ${config.target}\n")
+    say("subdirs      ${std.text.join(config.subdirs(), ", ")}\n")
+    say("ignore       ${std.text.join(config.ignore, ", ")}\n")
+    say("config file  ${config.config_file}$file_note\n")
+}
+
+/// `true` when every step worked; `false` for a run that reported errors.
+pub fn run(p: Parsed) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Fail } {
+    let g = p.global
+    let ui = Ui.new(g.quiet)
+    let config = resolve_config(g.dir, g.target)?
+    let options = Options { collisions: collisions(g), pretend: g.pretend }
+
+    match p.cmd {
+        "link" => {
+            warn_castle(p.args, 0, ui)
+            config.require_home()?
+            link(config, options, ui).errors == 0
+        },
+        "unlink" => {
+            warn_castle(p.args, 0, ui)
+            config.require_home()?
+            unlink(config, options, ui).errors == 0
+        },
+        "track" => {
+            warn_castle(p.args, 1, ui)
+            track(config, p.args[0], g, ui)?
+            true
+        },
+        "status" => {
+            run_in(config, g, ui, "git status", ["git", "status"])?
+            true
+        },
+        "diff" => {
+            run_in(config, g, ui, "git diff", ["git", "diff"])?
+            true
+        },
+        "pull" => {
+            run_in(config, g, ui, "git pull", ["git", "pull", "--quiet"])?
+            if exists(pjoin(config.dir, ".gitmodules")) {
+                run_in(config, g, ui, "git submodule", ["git", "submodule", "--quiet", "update", "--init", "--recursive"])?
+            }
+            true
+        },
+        "push" => {
+            run_in(config, g, ui, "git push", ["git", "push"])?
+            true
+        },
+        "commit" => {
+            let argv: Vec<str> = if p.args.get_cloned(0) is .Some(message) {
+                ["git", "commit", "-a", "-m", message]
+            } else {
+                ["git", "commit", "-v", "-a"]
+            }
+            run_in(config, g, ui, "git commit all", argv)?
+            true
+        },
+        "clone" => {
+            let uri = p.args[0].clone()
+            if exists(config.dir) {
+                fail Fail { msg: "${config.dir} already exists; pass --dir to clone somewhere else" }
+            }
+            ui.status("git clone", Color.Green, "$uri to ${config.dir}")
+            if !g.pretend {
+                let status = run_inherit(["git", "clone", "--recursive", uri.clone(), config.dir.clone()], "") catch {
+                    std.sys.IoError { kind, path } => fail Fail { msg: "git: ${io_text(std.sys.IoError { kind, path })}" },
+                }
+                if exit_code(status) != 0 {
+                    fail Fail { msg: "git clone failed" }
+                }
+            }
+            ui.status("next", Color.Blue, "homesick-new link")
+            true
+        },
+        "cd" => {
+            let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
+            ui.status("cd ${config.dir}", Color.Green, "Opening a new shell in the repo. Exit it to return.")
+            if !g.pretend {
+                let _ = run_inherit([shell.clone()], config.dir) catch {
+                    std.sys.IoError { kind, path } => fail Fail { msg: "$shell: ${io_text(std.sys.IoError { kind, path })}" },
+                }
+            }
+            true
+        },
+        "open" => {
+            let editor = std.sys.Env.var("EDITOR") ?? ""
+            if editor.is_empty() {
+                fail Fail { msg: "The $$EDITOR environment variable must be set to use this command" }
+            }
+            ui.status("${config.dir}: $editor .", Color.Green, "")
+            shell_in(config, g, "$editor .")?
+            true
+        },
+        "exec" => {
+            let command = std.text.join(p.args, " ")
+            let verb = if g.pretend { "Would execute" } else { "Executing command" }
+            ui.status("exec '$command'", Color.Green, "$verb '$command' in ${config.dir}")
+            shell_in(config, g, command)?
+            true
+        },
+        "show_path" => {
+            say("${config.dir}\n")
+            true
+        },
+        _ => {
+            print_config(config)
+            true
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    match parse(std.os.args()) {
+        .Print { text, code, to_err } => {
+            if to_err { say_err(text) } else { say(text) }
+            code
+        },
+        .Run { parsed } => {
+            try {
+                if run(parsed)? { 0 } else { 1 }
+            } catch {
+                Fail { msg } => {
+                    say_err("homesick-new: $msg\n")
+                    1
+                },
+            }
+        },
+    }
+}

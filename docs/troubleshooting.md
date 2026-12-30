@@ -73,15 +73,15 @@ just macos::menubar-reset codexbar
 cache to go stale: a project appears as soon as it is registered or its
 directory exists under `~/Projects` or `~/Work`.
 
-If a name is still missing, check that `command -v projects` is the Rust build
+If a name is still missing, check that `command -v projects` is the Blood build
 in `~/.local/bin`. On a Mac where it has not been built, `workon` falls back to
 `workon-archive`, which completes from a cache; `workon-archive-refresh`
-rebuilds that, and `just rust-install` gets the Rust build in place.
+rebuilds that, and `just blood-install` gets the Blood build in place.
 
 ## `workon` or `projects` behaves like an older version
 
-The Rust tools are built from `rust/` and do not update when you pull. After a
-`git pull` that touches `rust/`, run `just rust-install`.
+The Blood tools are built from `blood/` and do not update when you pull. After a
+`git pull` that touches `blood/`, run `just blood-install`.
 
 ## A formula vanished from the Brewfile after `just freeze`
 

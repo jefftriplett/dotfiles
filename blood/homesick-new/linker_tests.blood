@@ -1,0 +1,160 @@
+/// The Rust linker tests, ported: plan order, idempotent link, conflicts,
+/// dry-run, unlink of foreign links, and the refusal to write through a link
+/// into the repo.
+namespace homesick_new
+
+/// A repo with a home/ mirror and a .homesick_subdir, and an empty target.
+fn setup(root: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError } {
+    let repo = pjoin(root, "repo")
+    let home = pjoin(repo, "home")
+    let target = pjoin(root, "target")
+    std.sys.Fs.make_dir_all(pjoin(home, ".config/direnv"))?
+    std.sys.Fs.make_dir_all(pjoin(home, "Library/Application Support/App"))?
+    std.sys.Fs.make_dir_all(pjoin(home, "bin"))?
+    std.sys.Fs.make_dir_all(target)?
+    std.sys.write_text(pjoin(home, ".bashrc"), "x")?
+    std.sys.write_text(pjoin(home, ".DS_Store"), "x")?
+    std.sys.write_text(pjoin(home, ".config/starship.toml"), "x")?
+    std.sys.write_text(pjoin(repo, ".homesick_subdir"), ".config\n\nLibrary/Application Support/\n")?
+    Config {
+        dir: repo,
+        dir_source: "test",
+        home,
+        target,
+        ignore: [".DS_Store", ".git"],
+        config_file: pjoin(root, "none.toml"),
+        config_file_exists: false,
+    }
+}
+
+/// A Ui that prints nothing but errors.
+fn silent_ui() -> Ui {
+    Ui { quiet: true, color: false }
+}
+
+fn rel(config: Config, entries: Vec<Entry>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries {
+        out.push(strip_prefix(e.dest, config.target) ?? "?")
+    }
+    out
+}
+
+fn read_or(path: str, fallback: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? fallback.clone()
+}
+
+test "plan honors subdirs and ancestors" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-plan")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        let got = rel(config, plan(config, silent_ui()))
+        let want: Vec<str> = [".bashrc", "bin", ".config/direnv", ".config/starship.toml", "Library/Application Support/App"]
+        assert got == want
+    }
+}
+
+test "link is idempotent and respects conflicts" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-link")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        let ui = silent_ui()
+        std.sys.write_text(pjoin(config.target, ".bashrc"), "mine")?
+        let skip = Options { collisions: Collisions.Skip, pretend: false }
+
+        let first = link(config, skip, ui)
+        assert first.linked == 4
+        assert first.skipped == 1
+        assert read_link_opt(pjoin(config.target, ".config/direnv")).is_some()
+        assert read_or(pjoin(config.target, ".bashrc"), "") == "mine"
+
+        let again = link(config, skip, ui)
+        assert again.identical == 4
+        assert again.linked == 0
+
+        let force = Options { collisions: Collisions.Force, pretend: false }
+        let forced = link(config, force, ui)
+        assert forced.replaced == 1
+        assert read_link_opt(pjoin(config.target, ".bashrc")) == .Some(pjoin(config.home, ".bashrc"))
+    }
+}
+
+test "pretend changes nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-pretend")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        let options = Options { collisions: Collisions.Force, pretend: true }
+        let summary = link(config, options, silent_ui())
+        assert summary.linked == 5
+        assert std.sys.Fs.list(config.target)?.len() == 0
+    }
+}
+
+test "unlink leaves foreign links" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-unlink")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        let ui = silent_ui()
+        let options = Options { collisions: Collisions.Skip, pretend: false }
+        let _ = link(config, options, ui)
+        std.sys.Fs.remove(pjoin(config.target, "bin"))?
+        std.sys.Fs.symlink("/usr/bin", pjoin(config.target, "bin"))?
+
+        let summary = unlink(config, options, ui)
+        assert summary.linked == 4
+        assert summary.skipped == 1
+        assert read_link_opt(pjoin(config.target, "bin")).is_some()
+        assert !lexists(pjoin(config.target, ".bashrc"))
+    }
+}
+
+test "refuses to write through a link into the repo" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-refuse")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        let ui = silent_ui()
+        // The failure mode that wiped the real repo: the target's .config is
+        // a link to the repo's own .config.
+        std.sys.Fs.symlink(pjoin(config.home, ".config"), pjoin(config.target, ".config"))?
+        let force = Options { collisions: Collisions.Force, pretend: false }
+        let summary = link(config, force, ui)
+        assert summary.errors == 2
+        assert is_dir(pjoin(config.home, ".config/direnv"))
+        assert read_link_opt(pjoin(config.home, ".config/direnv")).is_none()
+        assert read_or(pjoin(config.home, ".config/starship.toml"), "") == "x"
+
+        let again = unlink(config, force, ui)
+        assert again.errors == 2
+        assert is_file(pjoin(config.home, ".config/starship.toml"))
+    }
+}
+
+test "missing subdir is reported, not linked" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-missing")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        std.sys.write_text(pjoin(config.dir, ".homesick_subdir"), "# comment\n.config/\nnot/here\n")?
+        let got = rel(config, plan(config, silent_ui()))
+        let want: Vec<str> = [".bashrc", "Library", "bin", ".config/direnv", ".config/starship.toml"]
+        assert got == want
+    }
+}
+
+test "force replaces a real directory" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("hn-dir")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let config = setup(tmp.path())?
+        std.sys.Fs.make_dir_all(pjoin(config.target, "bin/inner"))?
+        let force = Options { collisions: Collisions.Force, pretend: false }
+        let summary = link(config, force, silent_ui())
+        assert summary.replaced == 1
+        assert read_link_opt(pjoin(config.target, "bin")) == .Some(pjoin(config.home, "bin"))
+    }
+}

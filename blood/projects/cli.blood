@@ -1,0 +1,996 @@
+/// The command line: clap's parser and messages, reproduced for the
+/// commands `projects` defines, so every argument, error, usage line, and
+/// exit code matches the Rust binary.
+namespace projects
+
+@derive(Copy, Eq)
+pub enum ArgKind { Set, Append, Flag, Help }
+
+pub struct Spec {
+    id: str,
+    long: str = "",
+    short: str = "",
+    /// The value name; empty for a flag.
+    value: str = "",
+    kind: ArgKind = ArgKind.Flag,
+    hidden: bool = false,
+    overrides: str = "",
+    group: str = "",
+    number: bool = false,
+    alias: str = "",
+}
+
+pub struct Cmd {
+    path: str,
+    specs: Vec<Spec>,
+    /// The positional's value name; empty when there is none.
+    pos: str = "",
+    pos_id: str = "",
+    pos_required: bool = false,
+    pos_multiple: bool = false,
+    subs: Vec<str> = [],
+    help_flag: bool = true,
+}
+
+priv fn help_spec() -> Spec {
+    Spec { id: "help", long: "help", short: "h", kind: ArgKind.Help }
+}
+
+priv fn tmux_specs() -> Vec<Spec> {
+    [
+        Spec { id: "tmux", long: "tmux", overrides: "no_tmux", group: "TmuxFlag" },
+        Spec { id: "no_tmux", long: "no-tmux", overrides: "tmux", group: "TmuxFlag" },
+    ]
+}
+
+/// Every command `projects` knows, by its path below the binary.
+pub fn command_spec(path: str) -> Cmd {
+    let specs: Vec<Spec> = []
+    let cmd = Cmd { path: path.clone(), specs: [] }
+    match path {
+        "" => {
+            cmd.subs = ["list", "add", "set", "remove", "import", "scan", "resolve", "sessions", "create", "edit", "init", "machines", "names", "workon", "mkproject", "help"]
+        },
+        "list" => {
+            specs = [Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Set }, Spec { id: "long", long: "long", short: "l" }, Spec { id: "names_only", long: "names-only", short: "q", hidden: true }]
+        },
+        "add" => {
+            cmd.pos = "NAME"
+            specs = [Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Set }, Spec { id: "path", long: "path", short: "p", value: "PATH", kind: ArgKind.Set }, Spec { id: "work", long: "work", short: "w" }, Spec { id: "session", long: "session", short: "s", value: "SESSION", kind: ArgKind.Set }]
+            for s in move tmux_specs() {
+                specs.push(s)
+            }
+            specs.push(Spec { id: "description", long: "description", short: "d", value: "DESCRIPTION", kind: ArgKind.Set })
+            specs.push(Spec { id: "force", long: "force", short: "f" })
+        },
+        "set" => {
+            cmd.pos = "NAME"
+            specs = [Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Set }, Spec { id: "path", long: "path", short: "p", value: "PATH", kind: ArgKind.Set }, Spec { id: "tmux_path", long: "tmux-path", value: "TMUX_PATH", kind: ArgKind.Set }, Spec { id: "session", long: "session", short: "s", value: "SESSION", kind: ArgKind.Set }]
+            for s in move tmux_specs() {
+                specs.push(s)
+            }
+            specs.push(Spec { id: "description", long: "description", short: "d", value: "DESCRIPTION", kind: ArgKind.Set })
+            specs.push(Spec { id: "clear", long: "clear", value: "CLEAR", kind: ArgKind.Append })
+        },
+        "remove" => {
+            cmd.pos = "NAME"
+        },
+        "import" => {
+            specs = [
+                Spec { id: "dry_run", long: "dry-run", short: "n", group: "ImportArgs" },
+                Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Append, group: "ImportArgs" },
+                Spec { id: "no_sessions", long: "no-sessions", group: "ImportArgs" },
+                Spec { id: "sessions_only", long: "sessions-only", group: "ImportArgs" },
+                Spec { id: "timeout", long: "timeout", short: "t", value: "TIMEOUT", kind: ArgKind.Set, group: "ImportArgs", number: true },
+                Spec { id: "force", long: "force", short: "f", group: "ImportArgs" },
+            ]
+        },
+        "scan" => {
+            specs = [Spec { id: "dry_run", long: "dry-run", short: "n" }]
+        },
+        "resolve" => {
+            cmd.pos = "NAME"
+            specs = [Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Set, alias: "host" }, Spec { id: "shell", long: "shell" }, Spec { id: "json", long: "json" }]
+        },
+        "sessions" => {
+            specs = [
+                Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Append },
+                Spec { id: "attached", long: "attached", short: "a" },
+                Spec { id: "names", long: "names", short: "q" },
+                Spec { id: "kill", long: "kill", short: "k", value: "KILL", kind: ArgKind.Set },
+                Spec { id: "yes", long: "yes", short: "y" },
+                Spec { id: "timeout", long: "timeout", short: "t", value: "TIMEOUT", kind: ArgKind.Set, number: true },
+            ]
+        },
+        "create" => {
+            cmd.pos = "NAME"
+            specs = [Spec { id: "machine", long: "machine", short: "m", value: "MACHINE", kind: ArgKind.Set }, Spec { id: "path", long: "path", short: "p", value: "PATH", kind: ArgKind.Set }, Spec { id: "work", long: "work", short: "w" }, Spec { id: "session", long: "session", short: "s", value: "SESSION", kind: ArgKind.Set }]
+            for s in move tmux_specs() {
+                specs.push(s)
+            }
+            specs.push(Spec { id: "python", long: "python", value: "PYTHON", kind: ArgKind.Set })
+            specs.push(Spec { id: "dry_run", long: "dry-run", short: "n" })
+        },
+        "init" => {
+            specs = [Spec { id: "force", long: "force", short: "f" }]
+        },
+        "machines" => {
+            cmd.subs = ["list", "add", "remove", "help"]
+        },
+        "machines add" => {
+            cmd.pos = "KEY"
+            specs = [Spec { id: "host", long: "host", value: "HOST", kind: ArgKind.Set }, Spec { id: "hostname", long: "hostname", value: "HOSTNAME", kind: ArgKind.Set }, Spec { id: "check", long: "check" }]
+        },
+        "machines remove" => {
+            cmd.pos = "KEY"
+        },
+        "workon" => {
+            cmd.pos = "ARGS"
+            cmd.pos_multiple = true
+            cmd.help_flag = false
+        },
+        "mkproject" => {
+            cmd.pos = "ARGS"
+            cmd.pos_multiple = true
+            cmd.help_flag = false
+        },
+        "help" => {
+            cmd.pos = "COMMAND"
+            cmd.pos_multiple = true
+            cmd.help_flag = false
+        },
+        "machines help" => {
+            cmd.pos = "COMMAND"
+            cmd.pos_multiple = true
+            cmd.help_flag = false
+        },
+        _ => {},
+    }
+    if !cmd.pos.is_empty() {
+        cmd.pos_id = lower(cmd.pos)
+        cmd.pos_required = !cmd.pos_multiple
+    }
+    if cmd.help_flag {
+        specs.push(help_spec())
+    }
+    cmd.specs = specs
+    cmd
+}
+
+/// The subcommand paths below `path`.
+priv fn sub_path(path: str, name: str) -> str {
+    if path.is_empty() { name.clone() } else { "$path $name" }
+}
+
+// -- styles ---------------------------------------------------------------------
+
+priv fn bold(text: str) -> str {
+    "\u{1b}[1m$text\u{1b}[0m"
+}
+
+priv fn red_bold(text: str) -> str {
+    "\u{1b}[1m\u{1b}[31m$text\u{1b}[0m"
+}
+
+priv fn yellow(text: str) -> str {
+    "\u{1b}[33m$text\u{1b}[0m"
+}
+
+priv fn green(text: str) -> str {
+    "\u{1b}[32m$text\u{1b}[0m"
+}
+
+priv fn usage_title() -> str {
+    "\u{1b}[1m\u{1b}[4mUsage:\u{1b}[0m "
+}
+
+/// Remove every SGR escape, for a stream that gets no colour.
+pub fn strip_ansi(text: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        if text.byte(i) == 27u8 && i + 1 < n && text.byte(i + 1) == 91u8 {
+            let j = i + 2
+            while j < n && ((text.byte(j) >= 48u8 && text.byte(j) <= 57u8) || text.byte(j) == 59u8) {
+                j += 1
+            }
+            if j < n && text.byte(j) == 109u8 {
+                out.push(text[start..i].clone())
+                i = j + 1
+                start = i
+                continue
+            }
+        }
+        i += 1
+    }
+    out.push(text[start..n].clone())
+    out
+}
+
+/// anstream's choice for a stream: NO_COLOR, CLICOLOR_FORCE, CLICOLOR,
+/// then a terminal with a TERM that is not "dumb" (or CI, or CLICOLOR set).
+pub fn clap_colour(fd: i32) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    if !(std.sys.Env.var("NO_COLOR") ?? "").is_empty() {
+        return false
+    }
+    if !(std.sys.Env.var("CLICOLOR_FORCE") ?? "").is_empty() {
+        return true
+    }
+    let clicolor = std.sys.Env.var("CLICOLOR")
+    if clicolor is .Some(v) {
+        if v == "0" {
+            return false
+        }
+    }
+    if !std.sys.Stdio.is_tty(fd) {
+        return false
+    }
+    let term_ok = if std.sys.Env.var("TERM") is .Some(t) { t != "dumb" } else { false }
+    let clicolor_on = if clicolor is .Some(v) { v != "0" } else { false }
+    term_ok || clicolor_on || std.sys.Env.var("CI") is .Some(_)
+}
+
+// -- strsim::jaro ------------------------------------------------------------------
+
+priv fn scalars(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let b = text.byte(i)
+        let width: u64 = if b < 128u8 { 1 } else if b >= 240u8 { 4 } else if b >= 224u8 { 3 } else { 2 }
+        let end = std.num.min(i + width, n)
+        out.push(text[i..end].clone())
+        i = end
+    }
+    out
+}
+
+pub fn jaro(a_text: str, b_text: str) -> f64 {
+    let a = scalars(a_text)
+    let b = scalars(b_text)
+    let a_len = a.len()
+    let b_len = b.len()
+    if a_len == 0 && b_len == 0 {
+        return 1.0
+    }
+    if a_len == 0 || b_len == 0 {
+        return 0.0
+    }
+    let search_range = std.num.max(a_len, b_len) / 2
+    search_range = if search_range > 0 { search_range - 1 } else { 0 }
+    let a_flags: Vec<bool> = []
+    for _ in 0..a_len {
+        a_flags.push(false)
+    }
+    let b_flags: Vec<bool> = []
+    for _ in 0..b_len {
+        b_flags.push(false)
+    }
+    let matches: u64 = 0
+    for i in 0..a_len {
+        let min_bound = if i > search_range { i - search_range } else { 0 }
+        let max_bound = std.num.min(b_len, i + search_range + 1)
+        for j in 0..max_bound {
+            if min_bound <= j && a[i] == b[j] && !b_flags[j] {
+                a_flags[i] = true
+                b_flags[j] = true
+                matches += 1
+                break
+            }
+        }
+    }
+    let transpositions: u64 = 0
+    if matches != 0 {
+        let k: u64 = 0
+        for i in 0..a_len {
+            if a_flags[i] {
+                while k < b_len && !b_flags[k] {
+                    k += 1
+                }
+                if k < b_len {
+                    if a[i] != b[k] {
+                        transpositions += 1
+                    }
+                    k += 1
+                }
+            }
+        }
+    }
+    transpositions = transpositions / 2
+    if matches == 0 {
+        return 0.0
+    }
+    let m = matches.to_f64()
+    ((m / a_len.to_f64()) + (m / b_len.to_f64()) + ((matches - transpositions).to_f64() / m)) / 3.0
+}
+
+/// clap's did_you_mean: candidates above 0.7, weakest first.
+pub fn did_you_mean(value: str, possible: Vec<str>) -> Vec<str> {
+    let scored: Vec<(f64, str)> = []
+    for pv in possible {
+        let confidence = jaro(value, pv)
+        if confidence > 0.7 {
+            // binary_search_by with a comparator that never says Equal:
+            // the slot after every candidate not above this one.
+            let lo: u64 = 0
+            let hi = scored.len()
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if scored[mid].0 > confidence {
+                    hi = mid
+                } else {
+                    lo = mid + 1
+                }
+            }
+            let placed: Vec<(f64, str)> = []
+            for k in 0..scored.len() {
+                if k == lo {
+                    placed.push((confidence, pv.clone()))
+                }
+                placed.push(scored[k].clone())
+            }
+            if lo == scored.len() {
+                placed.push((confidence, pv.clone()))
+            }
+            scored = placed
+        }
+    }
+    let out: Vec<str> = []
+    for s in scored {
+        out.push(s.1.clone())
+    }
+    out
+}
+
+// -- matches ---------------------------------------------------------------------
+
+pub struct Entry { id: str, vals: Vec<str>, group: bool }
+
+pub enum Stop { Help { text: str }, Error { text: str } }
+
+priv struct Parser {
+    cmd: Cmd,
+    m: Vec<Entry>,
+    pending: str,
+    pending_vals: Vec<str>,
+}
+
+priv fn spec_of(cmd: Cmd, id: str) -> Option<Spec> {
+    for s in cmd.specs {
+        if s.id == id {
+            return .Some(s.clone())
+        }
+    }
+    .None
+}
+
+priv fn spec_by_long(cmd: Cmd, name: str) -> Option<Spec> {
+    for s in cmd.specs {
+        if !s.long.is_empty() && (s.long == name || (!s.alias.is_empty() && s.alias == name)) {
+            return .Some(s.clone())
+        }
+    }
+    .None
+}
+
+priv fn spec_by_short(cmd: Cmd, c: str) -> Option<Spec> {
+    for s in cmd.specs {
+        if !s.short.is_empty() && s.short == c {
+            return .Some(s.clone())
+        }
+    }
+    .None
+}
+
+/// The long names in clap's keymap order: each argument's long, then its
+/// alias.
+priv fn longs_of(cmd: Cmd) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in cmd.specs {
+        if !s.long.is_empty() {
+            out.push(s.long.clone())
+        }
+        if !s.alias.is_empty() {
+            out.push(s.alias.clone())
+        }
+    }
+    out
+}
+
+/// Arg's Display: "--machine <MACHINE>", "--work", "-x".
+priv fn arg_text(s: Spec) -> str {
+    let head = if !s.long.is_empty() { "--${s.long}" } else { "-${s.short}" }
+    if s.value.is_empty() {
+        return head
+    }
+    "$head <${s.value}>"
+}
+
+priv fn arg_styled(s: Spec) -> str {
+    let head = if !s.long.is_empty() { bold("--${s.long}") } else { bold("-${s.short}") }
+    if s.value.is_empty() {
+        return head
+    }
+    "$head <${s.value}>"
+}
+
+priv fn pos_styled(cmd: Cmd, required: bool) -> str {
+    let dots = if cmd.pos_multiple { "..." } else { "" }
+    if required { "<${cmd.pos}>$dots" } else { "[${cmd.pos}]$dots" }
+}
+
+priv fn has_entry(m: Vec<Entry>, id: str) -> bool {
+    (m.find_index { e => e.id == id }) is .Some(_)
+}
+
+priv fn remove_entry(mut m: Vec<Entry>, id: str) -> bool {
+    let .Some(i) = m.find_index { e => e.id == id } else { return false }
+    let _ = m.remove(i) ?? Entry { id: "", vals: [], group: false }
+    true
+}
+
+priv fn bin_name(cmd: Cmd) -> str {
+    if cmd.path.is_empty() { "projects" } else { "projects ${cmd.path}" }
+}
+
+/// The usage line the help screen shows, which is also clap's usage for an
+/// error with nothing used.
+priv fn full_usage(cmd: Cmd) -> str {
+    let key = if cmd.path == "help" || cmd.path == "machines help" { "${cmd.path}|help" } else if cmd.path == "workon" || cmd.path == "mkproject" { "${cmd.path}|help" } else { "${cmd.path}|--help" }
+    let screen = help_screen(key)
+    let marker = usage_title()
+    let at = screen.find(marker) ?? std.u64.MAX
+    if at == std.u64.MAX {
+        return ""
+    }
+    let rest = screen[at..screen.len()].clone()
+    first_part(rest, "\n")
+}
+
+/// Usage::write_smart_usage: the binary, then the arguments in `used` and
+/// the required ones, groups folded, positionals last.
+priv fn smart_usage(cmd: Cmd, used: Vec<str>) -> str {
+    let ids: Vec<str> = []
+    if cmd.pos_required {
+        ids.push(cmd.pos_id.clone())
+    }
+    for u in used {
+        ids.push(u.clone())
+    }
+    let group_members: Vec<str> = []
+    let groups: Vec<str> = []
+    for id in ids {
+        let members: Vec<str> = []
+        for s in cmd.specs {
+            if s.group == id {
+                members.push(arg_text(s))
+                group_members.push(s.id.clone())
+            }
+        }
+        if !members.is_empty() {
+            let formatted = "<${std.text.join(members, "|")}>"
+            if !groups.contains(formatted) {
+                groups.push(formatted)
+            }
+        }
+    }
+    let opts: Vec<str> = []
+    let pos_text = ""
+    for id in ids {
+        if group_members.contains(id) {
+            continue
+        }
+        if id == cmd.pos_id && !cmd.pos.is_empty() {
+            pos_text = pos_styled(cmd, true)
+            continue
+        }
+        if spec_of(cmd, id) is .Some(s) {
+            let styled = arg_styled(s)
+            if !opts.contains(styled) {
+                opts.push(styled)
+            }
+        }
+    }
+    if pos_text.is_empty() && !cmd.pos.is_empty() {
+        pos_text = pos_styled(cmd, false)
+    }
+    let parts: Vec<str> = [bold(bin_name(cmd))]
+    for o in opts {
+        parts.push(o.clone())
+    }
+    for g in groups {
+        parts.push(g.clone())
+    }
+    if !pos_text.is_empty() {
+        parts.push(pos_text)
+    }
+    "${usage_title()}${std.text.join(parts, " ")}"
+}
+
+priv fn usage_for(cmd: Cmd, used: Vec<str>) -> str {
+    if used.is_empty() {
+        return full_usage(cmd)
+    }
+    smart_usage(cmd, used)
+}
+
+/// The finished error: "error:", the message, tips, usage, and the pointer
+/// to --help.
+priv fn error_text(cmd: Cmd, body: str, usage: str) -> str {
+    let text = "${red_bold("error:")} $body"
+    if !usage.is_empty() {
+        text.push("\n\n$usage")
+    }
+    if cmd.help_flag {
+        text.push("\n\nFor more information, try '${bold("--help")}'.\n")
+    } else if !cmd.subs.is_empty() {
+        text.push("\n\nFor more information, try '${bold("help")}'.\n")
+    } else {
+        text.push("\n")
+    }
+    text
+}
+
+/// Explicitly given arguments, in the order clap recorded them, without the
+/// hidden ones and without groups.
+priv fn used_args(p: Parser) -> Vec<str> {
+    let used: Vec<str> = []
+    for e in p.m {
+        if e.group {
+            continue
+        }
+        if spec_of(p.cmd, e.id) is .Some(s) {
+            if s.hidden {
+                continue
+            }
+        }
+        used.push(e.id.clone())
+    }
+    used
+}
+
+priv fn unknown_argument(cmd: Cmd, arg: str, suggestion: Option<(str, Option<str>)>, trailing_tip: bool, usage: str) -> Stop {
+    let body = "unexpected argument '${yellow(arg)}' found"
+    let suggested = false
+    let tips: Vec<str> = []
+    if trailing_tip {
+        tips.push("to pass '${yellow(arg)}' as a value, use '${green("-- $arg")}'")
+    }
+    if suggestion is .Some(pair) {
+        if pair.1 is .Some(sub) {
+            tips.push("'${green("$sub ${pair.0}")}' exists")
+        } else {
+            body.push("\n\n  ${green("tip:")} a similar argument exists: '${green(pair.0)}'")
+            suggested = true
+        }
+    }
+    if !tips.is_empty() {
+        if !suggested {
+            body.push("\n")
+        }
+        for t in tips {
+            body.push("\n  ${green("tip:")} $t")
+        }
+    }
+    .Error { text: error_text(cmd, body, usage) }
+}
+
+priv fn invalid_subcommand(cmd: Cmd, name: str, candidates: Vec<str>) -> Stop {
+    let body = "unrecognized subcommand '${yellow(name)}'"
+    if !candidates.is_empty() {
+        let quoted: Vec<str> = []
+        for c in candidates {
+            quoted.push("'${green(c)}'")
+        }
+        let lead = if candidates.len() == 1 { "a similar subcommand exists: " } else { "some similar subcommands exist: " }
+        body.push("\n\n  ${green("tip:")} $lead${std.text.join(quoted, ", ")}")
+    }
+    .Error { text: error_text(cmd, body, full_usage(cmd)) }
+}
+
+// -- the parser --------------------------------------------------------------------
+
+/// Rust's u64::from_str, with its error text.
+pub fn parse_u64(text: str) -> Result<u64, str> {
+    if text.is_empty() {
+        return .Err("cannot parse integer from empty string")
+    }
+    let digits = text.clone()
+    if text.byte(0) == 43u8 || text.byte(0) == 45u8 {
+        if text.len() == 1 {
+            return .Err("invalid digit found in string")
+        }
+        if text.byte(0) == 43u8 {
+            digits = text[1..text.len()].clone()
+        }
+    }
+    let value: u64 = 0
+    for i in 0..digits.len() {
+        let b = digits.byte(i)
+        if b < 48u8 || b > 57u8 {
+            return .Err("invalid digit found in string")
+        }
+        let d = (b - 48u8).to_u64()
+        if value > (std.u64.MAX - d) / 10 {
+            return .Err("number too large to fit in target type")
+        }
+        value = value * 10 + d
+    }
+    .Ok(value)
+}
+
+/// Parser::remove_overrides, then ArgMatcher::start_custom_arg, and the
+/// argument's group.
+priv fn start_arg(mut p: Parser, s: Spec) {
+    if !s.overrides.is_empty() {
+        let _ = remove_entry(mut p.m, s.overrides)
+    }
+    for other in p.cmd.specs {
+        if other.overrides == s.id {
+            let _ = remove_entry(mut p.m, other.id)
+        }
+    }
+    if !has_entry(p.m, s.id) {
+        p.m.push(Entry { id: s.id.clone(), vals: [], group: false })
+    }
+    if !s.group.is_empty() && !has_entry(p.m, s.group) {
+        p.m.push(Entry { id: s.group.clone(), vals: [], group: true })
+    }
+}
+
+priv fn push_vals(mut p: Parser, s: Spec, vals: Vec<str>) -> Result<(), Stop> {
+    if s.number {
+        for v in vals {
+            if parse_u64(v) is .Err(msg) {
+                let body = "invalid value '${yellow(v)}' for '${bold(arg_text(s))}': $msg"
+                return .Err(.Error { text: error_text(p.cmd, body, "") })
+            }
+        }
+    }
+    for e in mut p.m {
+        if e.id == s.id {
+            for v in vals {
+                e.vals.push(v.clone())
+            }
+        }
+    }
+    .Ok(())
+}
+
+/// Parser::react for one occurrence of an option or flag.
+priv fn react(mut p: Parser, s: Spec, vals: Vec<str>, long_ident: bool) -> Result<(), Stop> {
+    if resolve_pending(mut p) is .Err(e) {
+        return .Err(e)
+    }
+    if s.kind == .Help {
+        let key = if long_ident { "${p.cmd.path}|--help" } else { "${p.cmd.path}|-h" }
+        return .Err(.Help { text: help_screen(key) })
+    }
+    if (s.kind == .Set || s.kind == .Append) && vals.is_empty() {
+        let body = "a value is required for '${yellow(arg_text(s))}' but none was supplied"
+        return .Err(.Error { text: error_text(p.cmd, body, "") })
+    }
+    if s.kind == .Set || s.kind == .Flag {
+        if remove_entry(mut p.m, s.id) {
+            let body = "the argument '${yellow(arg_text(s))}' cannot be used multiple times"
+            return .Err(.Error { text: error_text(p.cmd, body, full_usage(p.cmd)) })
+        }
+    }
+    start_arg(mut p, s)
+    let values: Vec<str> = if s.kind == .Flag { ["true"] } else { vals.clone() }
+    push_vals(mut p, s, values)
+}
+
+/// Positional values, recorded once they are complete.
+priv fn react_positional(mut p: Parser, vals: Vec<str>) {
+    if !has_entry(p.m, p.cmd.pos_id) {
+        p.m.push(Entry { id: p.cmd.pos_id.clone(), vals: [], group: false })
+    }
+    for e in mut p.m {
+        if e.id == p.cmd.pos_id {
+            for v in vals {
+                e.vals.push(v.clone())
+            }
+        }
+    }
+}
+
+priv fn resolve_pending(mut p: Parser) -> Result<(), Stop> {
+    if p.pending.is_empty() {
+        return .Ok(())
+    }
+    let id = std.mem.replace(mut p.pending, "")
+    let vals = std.mem.replace(mut p.pending_vals, [])
+    if id == p.cmd.pos_id && !p.cmd.pos.is_empty() {
+        react_positional(mut p, vals)
+        return .Ok(())
+    }
+    let .Some(s) = spec_of(p.cmd, id) else { return .Ok(()) }
+    react(mut p, s, vals, true)
+}
+
+/// Parser::did_you_mean_error for an unknown `--long`.
+priv fn long_error(mut p: Parser, name: str, remaining: Vec<str>, trailing: bool) -> Stop {
+    let suggestion: Option<(str, Option<str>)> = .None
+    let own = did_you_mean(name, longs_of(p.cmd))
+    if !own.is_empty() {
+        let best = own[own.len() - 1].clone()
+        suggestion = .Some(("--$best", .None))
+        if spec_by_long(p.cmd, best) is .Some(s) {
+            start_arg(mut p, s)
+        }
+    } else {
+        let best_score = std.u64.MAX
+        for sub in p.cmd.subs {
+            let sub_cmd = command_spec(sub_path(p.cmd.path, sub))
+            let found = did_you_mean(name, longs_of(sub_cmd))
+            if found.is_empty() {
+                continue
+            }
+            let .Some(score) = remaining.find_index { r => r == sub } else { continue }
+            if score < best_score {
+                best_score = score
+                suggestion = .Some(("--${found[found.len() - 1]}", .Some(sub.clone())))
+            }
+        }
+    }
+    let trailing_tip = (suggestion is .None) && !trailing && !p.cmd.pos.is_empty()
+    unknown_argument(p.cmd, "--$name", suggestion, trailing_tip, usage_for(p.cmd, used_args(p)))
+}
+
+/// Parser::match_arg_error, for a value with nowhere to go.
+priv fn value_error(p: Parser, value: str, trailing: bool) -> Stop {
+    if trailing && p.cmd.subs.contains(value) {
+        let body = "unexpected argument '${yellow(value)}' found\n\n  ${green("tip:")} subcommand '${green(value)}' exists; to use it, remove the '${yellow("--")}' before it"
+        return .Error { text: error_text(p.cmd, body, full_usage(p.cmd)) }
+    }
+    if !p.cmd.subs.is_empty() {
+        let candidates = did_you_mean(value, p.cmd.subs)
+        if !candidates.is_empty() || p.cmd.pos.is_empty() {
+            return invalid_subcommand(p.cmd, value, candidates)
+        }
+    }
+    unknown_argument(p.cmd, value, .None, false, full_usage(p.cmd))
+}
+
+/// `projects help ...`: the long help of the command the words name.
+priv fn help_subcommand(path: str, words: Vec<str>) -> Stop {
+    let cmd = command_spec(path)
+    for w in words {
+        if !cmd.subs.contains(w) {
+            return .Error { text: error_text(cmd, "unrecognized subcommand '${yellow(w)}'", full_usage(cmd)) }
+        }
+        cmd = command_spec(sub_path(cmd.path, w))
+    }
+    let key = if cmd.path == "help" || cmd.path == "machines help" || cmd.path == "workon" || cmd.path == "mkproject" { "${cmd.path}|help" } else { "${cmd.path}|--help" }
+    .Help { text: help_screen(key) }
+}
+
+pub struct Parsed { path: str, m: Vec<Entry> }
+
+/// Parse `args` (without the program name) the way clap does.
+pub fn parse_args(args: Vec<str>) -> Result<Parsed, Stop> {
+    let p = Parser { cmd: command_spec(""), m: [], pending: "", pending_vals: [] }
+    let opt_state = false
+    let pos_state = false
+    let trailing = false
+    let pos_count: u64 = 0
+    let i: u64 = 0
+    while i < args.len() {
+        let tok = args[i].clone()
+        i += 1
+        let as_value = false
+        if !trailing {
+            if !opt_state && !pos_state && p.cmd.subs.contains(tok) {
+                if tok == "help" {
+                    let rest: Vec<str> = []
+                    while i < args.len() {
+                        rest.push(args[i].clone())
+                        i += 1
+                    }
+                    return .Err(help_subcommand(p.cmd.path, rest))
+                }
+                if resolve_pending(mut p) is .Err(e) {
+                    return .Err(e)
+                }
+                // A subcommand: start over with its arguments.
+                p = Parser { cmd: command_spec(sub_path(p.cmd.path, tok)), m: [], pending: "", pending_vals: [] }
+                opt_state = false
+                pos_state = false
+                pos_count = 0
+                continue
+            }
+            let hyphen_ok = pos_state && p.cmd.pos_multiple && p.cmd.help_flag == false
+            if tok == "--" {
+                if hyphen_ok {
+                    as_value = true
+                } else {
+                    trailing = true
+                    continue
+                }
+            } else if tok.starts_with("--") {
+                let body = tok[2..tok.len()].clone()
+                let eq = body.find("=") ?? std.u64.MAX
+                let name = if eq == std.u64.MAX { body.clone() } else { body[0..eq].clone() }
+                let attached: Option<str> = if eq == std.u64.MAX { .None } else { .Some(body[eq + 1..body.len()].clone()) }
+                let pos_hyphen = !p.cmd.help_flag && !p.cmd.pos.is_empty()
+                if hyphen_ok {
+                    as_value = true
+                } else if spec_by_long(p.cmd, name) is .Some(s) {
+                    opt_state = false
+                    if !s.value.is_empty() {
+                        if attached is .Some(v) {
+                            if react(mut p, s, [v], true) is .Err(e) {
+                                return .Err(e)
+                            }
+                        } else {
+                            if resolve_pending(mut p) is .Err(e) {
+                                return .Err(e)
+                            }
+                            p.pending = s.id.clone()
+                            p.pending_vals = []
+                            opt_state = true
+                        }
+                    } else if attached is .Some(v) {
+                        // UnneededAttachedValue: usage from what is used
+                        // so far, required arguments left out, groups in.
+                        let used: Vec<str> = []
+                        for e in p.m {
+                            if !e.group {
+                                if spec_of(p.cmd, e.id) is .Some(other) {
+                                    if other.hidden {
+                                        continue
+                                    }
+                                }
+                                if e.id == p.cmd.pos_id && p.cmd.pos_required {
+                                    continue
+                                }
+                            }
+                            used.push(e.id.clone())
+                        }
+                        used.push(s.id.clone())
+                        let body = "unexpected value '${yellow(v)}' for '${bold(arg_text(s))}' found; no more were expected"
+                        return .Err(.Error { text: error_text(p.cmd, body, usage_for(p.cmd, used)) })
+                    } else {
+                        if react(mut p, s, [], true) is .Err(e) {
+                            return .Err(e)
+                        }
+                    }
+                    continue
+                } else if pos_hyphen {
+                    as_value = true
+                } else {
+                    let _ = resolve_pending(mut p)
+                    let remaining: Vec<str> = []
+                    for j in i..args.len() {
+                        remaining.push(args[j].clone())
+                    }
+                    return .Err(long_error(mut p, name, remaining, trailing))
+                }
+            } else if tok.starts_with("-") && tok.len() > 1 {
+                let pos_hyphen = !p.cmd.help_flag && !p.cmd.pos.is_empty()
+                if hyphen_ok || pos_hyphen {
+                    as_value = true
+                } else {
+                    opt_state = false
+                    let chars = scalars(tok[1..tok.len()].clone())
+                    let k: u64 = 0
+                    while k < chars.len() {
+                        let c = chars[k].clone()
+                        k += 1
+                        let .Some(s) = spec_by_short(p.cmd, c) else {
+                            let _ = resolve_pending(mut p)
+                            let trailing_tip = !trailing && !p.cmd.pos.is_empty()
+                            return .Err(unknown_argument(p.cmd, "-$c", .None, trailing_tip, full_usage(p.cmd)))
+                        }
+                        if s.value.is_empty() {
+                            if react(mut p, s, [], false) is .Err(e) {
+                                return .Err(e)
+                            }
+                            continue
+                        }
+                        let rest = std.text.join(chars.slice(k, chars.len()), "")
+                        if !rest.is_empty() {
+                            let value = if rest.starts_with("=") { rest[1..rest.len()].clone() } else { rest }
+                            if react(mut p, s, [value], false) is .Err(e) {
+                                return .Err(e)
+                            }
+                        } else {
+                            if resolve_pending(mut p) is .Err(e) {
+                                return .Err(e)
+                            }
+                            p.pending = s.id.clone()
+                            p.pending_vals = []
+                            opt_state = true
+                        }
+                        break
+                    }
+                    continue
+                }
+            }
+            if !as_value && opt_state {
+                p.pending_vals.push(tok.clone())
+                opt_state = false
+                continue
+            }
+        }
+
+        // A positional value.
+        if !p.cmd.pos.is_empty() && (pos_count == 0 || p.cmd.pos_multiple) {
+            if p.cmd.pos_multiple && !p.cmd.help_flag {
+                trailing = true
+            }
+            if p.pending != p.cmd.pos_id {
+                if resolve_pending(mut p) is .Err(e) {
+                    return .Err(e)
+                }
+                p.pending = p.cmd.pos_id.clone()
+                p.pending_vals = []
+            }
+            p.pending_vals.push(tok.clone())
+            pos_count += 1
+            pos_state = p.cmd.pos_multiple
+            opt_state = false
+            continue
+        }
+        let _ = resolve_pending(mut p)
+        return .Err(value_error(p, tok, trailing))
+    }
+    if resolve_pending(mut p) is .Err(e) {
+        return .Err(e)
+    }
+    if p.cmd.pos_required && !has_entry(p.m, p.cmd.pos_id) {
+        let used = used_args(p)
+        used.push(p.cmd.pos_id.clone())
+        let body = "the following required arguments were not provided:\n  ${green(pos_styled(p.cmd, true))}"
+        return .Err(.Error { text: error_text(p.cmd, body, usage_for(p.cmd, used)) })
+    }
+    .Ok(Parsed { path: p.cmd.path.clone(), m: p.m })
+}
+
+// -- reading the matches -------------------------------------------------------------
+
+pub fn Parsed.one(p: Parsed, id: str) -> Option<str> {
+    for e in p.m {
+        if e.id == id && !e.group && !e.vals.is_empty() {
+            return .Some(e.vals[e.vals.len() - 1].clone())
+        }
+    }
+    .None
+}
+
+pub fn Parsed.many(p: Parsed, id: str) -> Vec<str> {
+    for e in p.m {
+        if e.id == id && !e.group {
+            return e.vals.clone()
+        }
+    }
+    []
+}
+
+pub fn Parsed.flag(p: Parsed, id: str) -> bool {
+    has_entry(p.m, id)
+}
+
+/// `--tmux/--no-tmux`: unset unless one is given, and the last one wins.
+pub fn Parsed.tmux(p: Parsed) -> Option<bool> {
+    if p.flag("tmux") {
+        return .Some(true)
+    }
+    if p.flag("no_tmux") {
+        return .Some(false)
+    }
+    .None
+}
+
+pub fn Parsed.number(p: Parsed, id: str, fallback: u64) -> u64 {
+    if p.one(id) is .Some(v) {
+        if parse_u64(v) is .Ok(n) {
+            return n
+        }
+    }
+    fallback
+}

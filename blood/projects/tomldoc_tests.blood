@@ -1,0 +1,40 @@
+namespace projects
+
+priv fn sample_doc_text() -> str {
+    "# top comment\n\n[defaults]\nhome_dir = \"~/Projects\"   # home\n  work_dir='~/Work'\ntmux = false\n[defaults.sub]\nx = 1\n\n# before machines\n[machines.mini] # hdr comment\nhost = \"mac-mini\"\nextra = [1, # c\n  2]\n\n[projects.'thumb.im']\n# above path\n  path = '~/Projects/thumb.im' # keep me\ndescription = \"it's \\\"q\\\"\"\n\n[projects.alpha]\nmachine = \"mini\"\npath = \"~/Projects/alpha\"\ntmux = true\n[other]\nz = 2\n# trailing\n"
+}
+
+test "toml doc round-trips byte for byte" {
+    let text = sample_doc_text()
+    let doc = TomlDoc.parse(text)?
+    assert doc.render() == text
+    assert doc.sections.len() == 6
+    assert doc.sections[3].keys[1] == "thumb.im"
+    assert doc.sections[3].kvs[1].key == "description"
+    assert doc.trailing == "# trailing\n"
+}
+
+test "toml string values encode like toml_edit" {
+    assert toml_value_str("~/x") == "\"~/x\""
+    assert toml_value_str("/tmp/z \"q\"") == "'/tmp/z \"q\"'"
+    assert toml_value_str("a\\b") == "'a\\b'"
+    assert toml_value_str("it's \"q\"") == "\"\"\"it's \"q\"\"\"\""
+    assert toml_value_str("it's \\") == "'''it's \\'''"
+    assert toml_value_str("tab\there") == "\"tab\there\""
+    assert toml_value_str("bell\u{7}") == "\"bell\\u0007\""
+}
+
+test "toml keys encode like toml_edit" {
+    assert toml_key_str("alpha-1_b") == "alpha-1_b"
+    assert toml_key_str("thumb.im") == "\"thumb.im\""
+    assert toml_key_str("say \"hi\"") == "'say \"hi\"'"
+    assert toml_key_str("") == "\"\""
+}
+
+test "update_kvs keeps value decor and resets keys" {
+    let doc = TomlDoc.parse("[p.x]\n# c\n  path = '~/a' # keep\nold = 1\n")?
+    let values: Vec<TomlSet> = [TomlSet { key: "machine", raw: "\"m\"" }, TomlSet { key: "path", raw: "\"~/b\"" }]
+    let sec = rebuilt_entry(doc, "p", "x", values)
+    let out = TomlDoc { root: [], sections: [sec], trailing: "" }.render()
+    assert out == "[p.x]\npath = \"~/b\" # keep\nmachine = \"m\"\n"
+}

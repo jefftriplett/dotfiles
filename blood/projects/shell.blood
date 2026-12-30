@@ -1,0 +1,433 @@
+/// workon and mkproject, as shell code for a thin bash wrapper to eval.
+///
+/// Both have to change the calling shell -- cd into the project, source its
+/// virtualenv -- which no child process can do. So every decision is made
+/// here, and what comes out on stdout is the handful of shell lines that act
+/// on it. The wrappers in ~/.bashrc.d/61-workon.bash are just:
+///
+///     code="$(command projects workon "$@")" || return $?
+///     eval "$code"
+///
+/// Errors go to stderr with a non-zero exit and no code at all, so a failed
+/// lookup never evals half an answer. Anything meant for the terminal (help,
+/// the project list) is emitted as a printf, so it prints when eval'd.
+namespace projects
+
+pub fn workon_usage() -> str {
+    let text = """
+Usage: workon [--auto|--local|--remote] [--host=MACHINE] [--tmux] <project>
+
+  workon notes                open it wherever the registry says it lives
+  workon --local=pghub        force a local cd + activate
+  workon --remote=pghub       force a mosh to its registered machine
+  workon --host=studio pghub  open it on the Studio instead, just this once
+  workon --list               list registered projects
+  workon --sessions           show live tmux sessions on every Mac
+  workon -s --kill notes      kill a session, by project key or session name
+
+--sessions passes its remaining arguments to `projects sessions`, so
+`workon -s -a` is attached sessions only and `workon -s -m studio` is one Mac.
+--kill asks before it kills; add -y to skip that.
+
+Local opens cd and activate the virtualenv. Add --tmux (or export WORKON_TMUX=1)
+to attach a tmux session locally too; remote opens always attach one.
+"""
+    "$text\n"
+}
+
+pub fn mkproject_usage() -> str {
+    let text = """
+Usage: mkproject <name> [--machine KEY] [--host KEY] [--path DIR] [--work]
+                            [--session NAME] [--tmux|--no-tmux]
+                            [--python VERSION] [--no-attach] [--dry-run]
+
+Creates the directory, a uv venv, and an .envrc (layout uv + use tmux) here,
+registers it in ~/Projects/projects.toml, then opens it with workon. Syncthing
+carries the directory to the other Macs; --machine only says which one owns it.
+
+--work puts it under work_dir instead of home_dir; --path overrides both. No
+machine is recorded unless you pass --machine, and a project without one opens
+wherever you are.
+
+--no-tmux registers the project with tmux off and leaves `use tmux` out of the
+.envrc, so it is a plain cd + activate everywhere. --session names the session
+when the project key is not what you want tmux to show.
+"""
+    "$text\n"
+}
+
+/// Directories searched for projects that are not in the registry.
+priv fn project_dirs() -> Vec<str> needs { std.sys.Env } {
+    [path_join(home(), "Projects"), path_join(home(), "Work")]
+}
+
+/// Shell code that prints `text` verbatim.
+pub fn print_code(text: str, to_stderr: bool) -> str {
+    let redirect = if to_stderr { " >&2" } else { "" }
+    let q = quote(text)
+    "printf '%s' $q$redirect\n"
+}
+
+/// Rust's to_lowercase, for ordering.
+priv fn sort_key(name: str) -> str {
+    lower(name)
+}
+
+/// Every name workon can open: registered projects, then any unregistered
+/// directory, then bare ~/.virtualenvs. Computed every time; it takes a few
+/// milliseconds.
+pub fn all_names() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let names: Vec<str> = []
+    let loaded: Result<Registry, str> = match registry_path() {
+        .Ok(path) => Registry.load(path),
+        .Err(m) => Result.Err(m),
+    }
+    if loaded is .Ok(registry) {
+        for p in registry.projects {
+            names.push(p.key.clone())
+        }
+    }
+    for dir in project_dirs() {
+        for name in subdirs(dir) {
+            names.push(name.clone())
+        }
+    }
+    let venvs = path_join(home(), ".virtualenvs")
+    for name in subdirs(venvs) {
+        if is_file(path_join(path_join(venvs, name), "bin/activate")) {
+            names.push(name.clone())
+        }
+    }
+    names.sort()
+    names.dedup()
+    // Case-insensitive, like `sort -u` under a UTF-8 locale, so "Meetings"
+    // sits among the m's rather than ahead of every lowercase name.
+    names.sort_by { a, b =>
+        let by_case = sort_key(a).cmp(sort_key(b))
+        if by_case == .Equal { a.cmp(b) } else { by_case }
+    }
+    names
+}
+
+@derive(Copy, Eq)
+priv enum Mode { Auto, Local, Remote }
+
+priv fn print_list(lines: Vec<str>) -> str {
+    if lines.is_empty() {
+        return ""
+    }
+    let words: Vec<str> = []
+    for line in lines {
+        words.push(quote(line))
+    }
+    let joined = std.text.join(words, " ")
+    "printf '%s\\n' $joined\n"
+}
+
+/// The text after the first "=", if there is one.
+priv fn after_equals(arg: str) -> str {
+    let at = arg.find("=") ?? std.u64.MAX
+    if at == std.u64.MAX {
+        return ""
+    }
+    arg[at + 1..arg.len()].clone()
+}
+
+pub fn cmd_workon(args: Vec<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let mode = Mode.Auto
+    let name = ""
+    let host = ""
+    let want_tmux = (std.sys.Env.var("WORKON_TMUX") ?? "") == "1"
+
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "-h" || arg == "--help" {
+            let _ = emit(print_code(workon_usage(), false))
+            return
+        } else if arg == "-l" || arg == "--list" {
+            let _ = emit(print_list(all_names()))
+            return
+        } else if arg == "-s" || arg == "--sessions" {
+            // Everything after this is for `projects sessions`.
+            let argv: Vec<str> = ["command", "projects", "sessions"]
+            while i < args.len() {
+                argv.push(args[i].clone())
+                i += 1
+            }
+            let _ = emit("${join(argv)}\n")
+            return
+        } else if arg == "--auto" {
+            mode = Mode.Auto
+        } else if arg == "--local" {
+            mode = Mode.Local
+        } else if arg == "--remote" {
+            mode = Mode.Remote
+        } else if arg == "--host" || arg == "--machine" {
+            let value = args.get_cloned(i) ?? ""
+            i += 1
+            if value.is_empty() {
+                fail_msg("workon: --host needs a machine name")
+                fail Exit { code: 2 }
+            }
+            host = value
+        } else if arg == "--tmux" {
+            want_tmux = true
+        } else if arg == "--no-tmux" {
+            want_tmux = false
+        } else if arg.starts_with("--auto=") {
+            mode = Mode.Auto
+            name = after_equals(arg)
+        } else if arg.starts_with("--local=") {
+            mode = Mode.Local
+            name = after_equals(arg)
+        } else if arg.starts_with("--remote=") {
+            mode = Mode.Remote
+            name = after_equals(arg)
+        } else if arg.starts_with("--host=") || arg.starts_with("--machine=") {
+            host = after_equals(arg)
+        } else if arg.starts_with("-") {
+            fail_msg("workon: unknown option: $arg")
+            let _ = emit_err(workon_usage())
+            fail Exit { code: 2 }
+        } else if name.is_empty() {
+            name = arg.clone()
+        } else {
+            fail_msg("workon: unexpected argument: $arg")
+            fail Exit { code: 2 }
+        }
+    }
+
+    if name.is_empty() {
+        let listing: Vec<str> = []
+        for n in all_names() {
+            listing.push("  $n")
+        }
+        let text = "${workon_usage()}\nProjects:\n"
+        let _ = emit(print_code(text, false))
+        let _ = emit(print_list(listing))
+        let _ = emit("return 1\n")
+        return
+    }
+
+    let registry = load()?
+    let .Some(project) = registry.project(name) else {
+        // Not in the registry. --remote and --host have nothing to work
+        // from, so they are an error rather than a silent local open.
+        if mode == Mode.Remote || !host.is_empty() {
+            fail_msg("workon: $name is not in the registry, so it has no machine.")
+            let q = quote(name)
+            err_line("Register it with: projects add $q")
+            fail Exit { code: 1 }
+        }
+        local_fallback(name)?
+        return
+    }
+
+    // --host is a one-off "open it over there", never written back.
+    if !host.is_empty() {
+        if registry.machine(.Some(host.clone())) is .Some(target) {
+            project.machine = .Some(target.key.clone())
+        } else {
+            fail_msg("Unknown machine: $host")
+            fail Exit { code: 1 }
+        }
+    }
+
+    let plan = match registry.plan(project) {
+        .Ok(p) => p,
+        .Err(m) => {
+            fail_msg(m)
+            fail Exit { code: 1 }
+        },
+    }
+
+    // A project with `tmux = false` stays a plain cd + activate even when
+    // asked for a session, since it has deliberately opted out of one.
+    if !plan.tmux {
+        want_tmux = false
+    }
+
+    if mode == Mode.Local {
+        open_local(plan, want_tmux)?
+        return
+    }
+    if mode == Mode.Remote && plan.local {
+        let key = plan.project.key.clone()
+        if plan.machine is .Some(m) {
+            let mk = m.key.clone()
+            fail_msg("workon: $key is registered to this machine ($mk).")
+        } else {
+            fail_msg("workon: $key has no machine, so it opens wherever you are.")
+            let q = quote(key)
+            err_line("Give it one with: projects set $q --machine <machine>")
+        }
+        err_line("Use --host=<machine> to open it somewhere else.")
+        fail Exit { code: 1 }
+    }
+
+    if plan.local {
+        open_local(plan, want_tmux)?
+    } else {
+        open_remote(plan)?
+    }
+}
+
+/// cd in, then either attach tmux or activate the virtualenv.
+priv fn open_local(plan: Plan, want_tmux: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let name = plan.project.key.clone()
+    let path = expand(plan.path)
+    if !is_dir(path) {
+        fail_msg("workon: $name is registered here but $path does not exist")
+        let q = quote(name)
+        err_line("Fix it with: projects add $q --force --path ...")
+        fail Exit { code: 1 }
+    }
+
+    let qpath = quote(path)
+    let code = "cd -- $qpath || return 1\n"
+    if want_tmux {
+        // In a subshell, and with both host variables unset: the registry
+        // says this project is local, so a TMUX_AUTOATTACH_HOST left over
+        // from the directory we came from must not send tmux-go over the
+        // network.
+        let qs = quote(plan.session)
+        code.push("(unset TMUX_AUTOATTACH_HOST TMUX_AUTOATTACH_MACHINE; export TMUX_AUTOATTACH_PATH=$qpath; tmux-go $qs)\n")
+    } else {
+        code.push(activate_code(path, name))
+    }
+    let _ = emit(code)
+}
+
+/// Mosh (or ssh) to the machine and attach the session.
+priv fn open_remote(plan: Plan) needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    let .Some(machine) = plan.machine else {
+        fail_msg("workon: no machine to reach")
+        fail Exit { code: 1 }
+    }
+    if plan.argv.is_empty() {
+        let h = machine.host.clone()
+        fail_msg("workon: no command to reach $h")
+        fail Exit { code: 1 }
+    }
+    let title = quote("${machine.key}:${plan.session}")
+    let code = "printf '\\033]0;%s\\007' $title\n"
+    code.push(print_code("workon: ${plan.project.key} on ${machine.key} (${machine.host})\n", true))
+    // direnv exec / so the current project's direnv environment (which may
+    // export TMUX_AUTOATTACH and re-trigger an attach) is out of the way.
+    code.push("direnv exec / ${join(plan.argv)}\n")
+    let _ = emit(code)
+}
+
+/// Unregistered projects: the original directory scan, then a bare
+/// ~/.virtualenvs/<name>.
+priv fn local_fallback(name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    for dir in project_dirs() {
+        let project_dir = path_join(dir, name)
+        if is_dir(project_dir) {
+            let q = quote(project_dir)
+            let code = "cd -- $q || return 1\n"
+            code.push(activate_code(project_dir, name))
+            let _ = emit(code)
+            return
+        }
+    }
+
+    let venv = path_join(path_join(home(), ".virtualenvs"), name)
+    if is_file(path_join(venv, "bin/activate")) {
+        let code = source_code(venv)
+        let src = path_join(venv, "src")
+        if is_dir(src) {
+            let q = quote(src)
+            code.push("cd -- $q || return 1\n")
+        }
+        let note = quote("Activated: $name ($venv)")
+        code.push("echo $note\n")
+        let _ = emit(code)
+        return
+    }
+
+    let dirs = std.text.join(project_dirs(), " ")
+    fail_msg("workon: project not found: $name")
+    err_line("Searched the registry, $dirs, and ~/.virtualenvs/")
+    fail Exit { code: 1 }
+}
+
+priv fn source_code(venv: str) -> str {
+    let activate = quote(path_join(venv, "bin/activate"))
+    "if [[ -n \"$${VIRTUAL_ENV:-}\" ]]; then deactivate 2>/dev/null; fi\nsource $activate\n"
+}
+
+/// Activate the first virtualenv found for a project, in the calling shell.
+priv fn activate_code(project_dir: str, name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let candidates: Vec<str> = [
+        path_join(project_dir, ".venv"),
+        path_join(project_dir, "venv"),
+        path_join(project_dir, "env"),
+        path_join(path_join(home(), ".virtualenvs"), name),
+    ]
+    for venv in candidates {
+        if is_file(path_join(venv, "bin/activate")) {
+            let note = quote("Activated: $name ($venv)")
+            return "${source_code(venv)}echo $note\n"
+        }
+    }
+    let note = quote("No virtualenv found for: $name")
+    "echo $note\n"
+}
+
+/// mkproject: create, register, then open it with workon.
+pub fn cmd_mkproject(args: Vec<str>) needs { std.sys.Env, std.sys.Stdio } fails { Exit } {
+    let name = ""
+    let attach = true
+    let create_args: Vec<str> = []
+
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "-h" || arg == "--help" {
+            let _ = emit(print_code(mkproject_usage(), false))
+            return
+        } else if arg == "--no-attach" {
+            attach = false
+        } else if arg == "--dry-run" || arg == "-n" {
+            attach = false
+            create_args.push(arg.clone())
+        } else if arg == "--host" {
+            if i >= args.len() {
+                fail_msg("mkproject: --host needs a machine name")
+                fail Exit { code: 2 }
+            }
+            create_args.push("--machine")
+            create_args.push(args[i].clone())
+            i += 1
+        } else if arg.starts_with("--host=") {
+            create_args.push("--machine")
+            create_args.push(arg[7..arg.len()].clone())
+        } else if arg.starts_with("-") {
+            create_args.push(arg.clone())
+        } else if name.is_empty() {
+            name = arg.clone()
+        } else {
+            create_args.push(arg.clone())
+        }
+    }
+
+    if name.is_empty() {
+        fail_msg("Usage: mkproject <name> [options]  (--help for details)")
+        fail Exit { code: 1 }
+    }
+
+    let argv: Vec<str> = ["command", "projects", "create", name.clone()]
+    for a in create_args {
+        argv.push(a.clone())
+    }
+    let code = "${join(argv)} || return $$?\n"
+    if attach {
+        let q = quote(name)
+        code.push("workon $q\n")
+    }
+    let _ = emit(code)
+}

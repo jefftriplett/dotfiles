@@ -1,0 +1,67 @@
+/// Thor-style status lines: a right-aligned coloured verb, then the detail.
+///
+///    identical  /Users/you/.bashrc
+///      symlink  /Users/you/repo/home/bin to /Users/you/bin
+namespace homesick_new
+
+@derive(Copy, Eq)
+pub enum Color { Red, Green, Yellow, Blue }
+
+@derive(Copy)
+pub struct Ui { quiet: bool, color: bool }
+
+pub fn Ui.new(quiet: bool) -> Ui needs { std.sys.Env, std.sys.Stdio } {
+    let no_color = if std.sys.Env.var("NO_COLOR") is .Some(v) { !v.is_empty() } else { false }
+    Ui { quiet, color: !no_color && std.sys.Stdio.is_tty(1) }
+}
+
+/// Right-align `s` in 12 columns, like Rust's `{:>12}`.
+pub fn pad12(s: str) -> str {
+    let n: u64 = 0
+    for _ in s.chars() {
+        n += 1
+    }
+    let out = ""
+    if n < 12 {
+        for _ in n..12 {
+            out.push(" ")
+        }
+    }
+    out.push(s)
+    out
+}
+
+/// Write to stdout, ignoring a closed pipe.
+pub fn say(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str(s))
+}
+
+/// Write to stderr, ignoring a closed pipe.
+pub fn say_err(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str(s))
+}
+
+pub fn Ui.status(ui: Ui, verb: str, color: Color, message: str) needs { std.sys.Stdio } {
+    // Errors are never quiet.
+    let is_error = color == Color.Red && verb == "error"
+    if ui.quiet && !is_error {
+        return
+    }
+    let padded = pad12(verb)
+    let shown = if ui.color {
+        let code = match color {
+            .Red => "1;31",
+            .Green => "1;32",
+            .Yellow => "1;33",
+            .Blue => "1;34",
+        }
+        "\u{1b}[${code}m$padded\u{1b}[0m"
+    } else {
+        padded
+    }
+    if is_error {
+        say_err("$shown  $message\n")
+    } else {
+        say("$shown  $message\n")
+    }
+}
