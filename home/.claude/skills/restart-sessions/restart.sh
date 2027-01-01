@@ -85,6 +85,10 @@ try() {
         out SKIPPED "$where" "$id" "draft text in the prompt"
         return 0
     fi
+    # Close the autocomplete menu first, or Enter can pick a longer command
+    # such as /restart-sessions. Escape keeps the typed text.
+    keys "$kind" "$m" "$id" escape
+    sleep 1
     keys "$kind" "$m" "$id" enter
     printf '%s|%s|%s|%s\n' "$kind" "$m" "$id" "$where" >>"$SENT"
 }
